@@ -25,6 +25,8 @@ The [controller](../cmd/miso-controller/main.go) checks its stable tailnet ID an
 
 ## Deployment
 
+For a new AWS team, use the [organization setup guide](organization.md). The team launcher generates the pool and uses S3 for the exchange. The shared-filesystem instructions below apply to an existing manually managed controller.
+
 Self-service is off when the controller's `Enrollment` field is absent. Keep the existing fixed assignments. Use the same deployment-specific domain, network, account and pool across the controller and provisioning worker. The values below are examples.
 
 * Install the worker and the controller's exchange mounts using the [runbook](provisioner.md). Add `"Enrollment":{"Pool":[{"Slot":"pilot02","Generation":"g1","IP":"10.90.40.133"}]}` to the controller configuration. Use a new address and generation, never an existing VM.

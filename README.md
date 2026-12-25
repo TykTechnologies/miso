@@ -2,7 +2,9 @@
 
 Miso is an open-source project from [ProbeLabs](https://github.com/probelabs). Build and test on a private Linux VM over Tailscale. One developer owns one VM. Editors, terminals and agents share that machine.
 
-**Developers** need a configured controller and access through their organization’s tailnet. **Operators** can [deploy a controller and worker](docs/team-operations.md) in their own AWS account. To try the code without cloud resources, [run the local checks](CONTRIBUTING.md).
+**Setting up your organization?** [Start here](docs/organization.md). Configure your AWS account and tailnet, deploy one controller and worker, then give developers one install command. The reference setup supports macOS clients and up to 20 private Linux workstations in us-east-2.
+
+**Joining an existing team?** Connect to your company tailnet and use your team's installer below. Developers need no AWS credentials. You can also [run local checks](CONTRIBUTING.md) without cloud resources.
 
 ## Install on macOS
 
@@ -14,7 +16,7 @@ go install github.com/probelabs/miso/cmd/miso@latest
 
 Run `miso --help`. If your Go bin directory is missing from PATH, add the directory printed by `go env GOBIN` or, if empty, `$(go env GOPATH)/bin`.
 
-The standalone build uses an administrator-installed controller identity for first enrollment. A configured build includes the controller’s public identity. Neither build grants access to a VM. See [deployment options](docs/enrollment.md#deployment).
+The standalone build uses an administrator-installed controller identity for first enrollment. A configured build includes the controller’s public identity. Neither build grants access to a VM. See [how to distribute the CLI](docs/organization.md#choose-how-developers-install-miso).
 
 ## Discover commands
 

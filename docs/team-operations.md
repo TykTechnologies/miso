@@ -126,6 +126,10 @@ python3 tools/deploy_team.py worker --state "$STATE" --pins-sha256 "$PINS" \
 
 The worker template starts the SSM agent during setup. Use the approved window to stop and mask it. The tool checks `MISO_WORKER_ACTIVE`, sets `Install=closed`, checks the worker role and verifies SSM disconnection. With no extra window, the tool closes immediately after the marker. Verify the exchange and worker logs, then test one authorized enrollment before widening access. Confirm closure of the guest's enrollment grant, SSH admission, its recorded identity and effective self-stop permissions. Preserve the worker's private provisioning journal and disk across outages.
 
+## Onboard developers
+
+Once the controller and worker pass verification, [prepare the public enrollment file and distribute the CLI](organization.md#prepare-the-public-enrollment-file). Test one device before widening grants.
+
 ## Recover interrupted bootstrap
 
 The launcher records a random deployment tag, parameters and template digest before each stack submission. It records the exact stack ID on receipt. It attempts closure on errors, Ctrl+C and SIGTERM. A host failure, lost credentials, a failed stack or a second interruption can still leave temporary permissions active. Treat any unconfirmed cleanup as urgent. Check the exact stack, tags, instance and IAM grants and use the same private state. Once a launch process exits, run the corresponding recovery command.
