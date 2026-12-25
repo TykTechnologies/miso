@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/TykTechnologies/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/deployment"
 )
 
 const (

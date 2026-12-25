@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/client"
-	"github.com/TykTechnologies/miso/internal/deployment"
-	"github.com/TykTechnologies/miso/internal/guest"
+	"github.com/probelabs/miso/internal/client"
+	"github.com/probelabs/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/guest"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/tailcfg"
 )

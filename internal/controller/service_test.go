@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/deployment"
-	"github.com/TykTechnologies/miso/internal/guest"
+	"github.com/probelabs/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/guest"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"tailscale.com/client/tailscale/apitype"

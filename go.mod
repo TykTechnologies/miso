@@ -1,4 +1,4 @@
-module github.com/TykTechnologies/miso
+module github.com/probelabs/miso
 
 go 1.27.4
 

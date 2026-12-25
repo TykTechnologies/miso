@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/deployment"
-	"github.com/TykTechnologies/miso/internal/guest"
+	"github.com/probelabs/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/guest"
 )
 
 const dummyConfig = `{"endpoint":"https://ingestion.eu.bronto.io/v1/logs","headers":{"x-bronto-api-key":"unit-secret","x-bronto-dataset":"test","x-bronto-collection":"dev"},"root_throughput_mib_s":{"slot1":250}}`

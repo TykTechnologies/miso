@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/deployment"
 )
 
 // Reload the operator's root-owned file each minute so credentials can rotate

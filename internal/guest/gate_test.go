@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/deployment"
 )
 
 type sim struct {

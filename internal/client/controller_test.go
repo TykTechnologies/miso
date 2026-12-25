@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/controller"
-	"github.com/TykTechnologies/miso/internal/policy"
+	"github.com/probelabs/miso/internal/controller"
+	"github.com/probelabs/miso/internal/policy"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/tailcfg"
 )

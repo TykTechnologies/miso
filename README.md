@@ -1,6 +1,6 @@
 # Miso
 
-Build and test on a private Linux VM over Tailscale. One developer owns one VM. Editors, terminals and agents share that machine.
+Miso is an open-source project from [ProbeLabs](https://github.com/probelabs). Build and test on a private Linux VM over Tailscale. One developer owns one VM. Editors, terminals and agents share that machine.
 
 **Developers** need a configured controller and access through their organization’s tailnet. **Operators** can [deploy a controller and worker](docs/team-operations.md) in their own AWS account. To try the code without cloud resources, [run the local checks](CONTRIBUTING.md).
 
@@ -9,7 +9,7 @@ Build and test on a private Linux VM over Tailscale. One developer owns one VM. 
 Use a Go toolchain compatible with [go.mod](go.mod). Keep your Go binary directory on PATH. If your organization supplies a configured install command, use that command in place of the standalone build below. Both install the same CLI.
 
 ```sh
-go install github.com/TykTechnologies/miso/cmd/miso@latest
+go install github.com/probelabs/miso/cmd/miso@latest
 ```
 
 Run `miso --help`. If your Go bin directory is missing from PATH, add the directory printed by `go env GOBIN` or, if empty, `$(go env GOPATH)/bin`.

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/policy"
+	"github.com/probelabs/miso/internal/policy"
 )
 
 const scheduleYAML = `editor: orca

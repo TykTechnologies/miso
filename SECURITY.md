@@ -1,6 +1,6 @@
 # Security policy
 
-For a suspected security issue, use GitHub private vulnerability reporting if available, or email security@tyk.io. Please keep reports private. Include the Miso commit, affected component, expected behavior, impact and reproduction using synthetic data. Omit credentials, private keys, operator state, personal data and customer logs.
+For a suspected security issue, use [GitHub private vulnerability reporting](https://github.com/probelabs/miso/security/advisories/new). Please keep reports private. Include the Miso commit, affected component, expected behavior, impact and reproduction using synthetic data. Omit credentials, private keys, operator state, personal data and customer logs.
 
 The project currently maintains the main branch. Operators should evaluate changes against their deployed build and retain the exact version used to create every image.
 

@@ -16,8 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/guest"
-	"github.com/TykTechnologies/miso/internal/policy"
+	"github.com/probelabs/miso/internal/guest"
+	"github.com/probelabs/miso/internal/policy"
 )
 
 type request struct {

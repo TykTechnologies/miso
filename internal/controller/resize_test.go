@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/deployment"
 )
 
 const requestLarge = `{"generation":"g1","size":"large"}`

@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/deployment"
 )
 
 // The AWS CLI is already part of the controller AMI bootstrap. Keep this

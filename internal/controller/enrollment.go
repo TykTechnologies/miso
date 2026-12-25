@@ -26,7 +26,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/deployment"
 )
 
 // Only operator-selected slots can be requested. Removing a slot from Pool

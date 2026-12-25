@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/TykTechnologies/miso/internal/deployment"
-	"github.com/TykTechnologies/miso/internal/guest"
+	"github.com/probelabs/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/guest"
 )
 
 func run(a []string) error {

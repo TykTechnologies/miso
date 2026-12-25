@@ -11,9 +11,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/deployment"
-	"github.com/TykTechnologies/miso/internal/guest"
-	"github.com/TykTechnologies/miso/internal/policy"
+	"github.com/probelabs/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/guest"
+	"github.com/probelabs/miso/internal/policy"
 	"go.yaml.in/yaml/v3"
 )
 

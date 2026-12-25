@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/controller"
+	"github.com/probelabs/miso/internal/controller"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/tailcfg"
 )

@@ -53,7 +53,7 @@ An operator who distributes an authenticated CLI binary can bind it to one contr
 pin=$(base64 < enrollment.json | tr -d '\n')
 test -n "$pin" || exit 1
 go build -mod=readonly -trimpath -buildvcs=false \
-  -ldflags "-X github.com/TykTechnologies/miso/internal/client.enrollmentBootstrap=$pin" \
+  -ldflags "-X github.com/probelabs/miso/internal/client.enrollmentBootstrap=$pin" \
   -o miso ./cmd/miso
 ```
 
@@ -64,7 +64,7 @@ package main
 
 import (
     _ "embed"
-    "github.com/TykTechnologies/miso/cli"
+    "github.com/probelabs/miso/cli"
 )
 
 //go:embed controller-public.json

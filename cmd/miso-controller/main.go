@@ -17,8 +17,8 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/TykTechnologies/miso/internal/controller"
-	"github.com/TykTechnologies/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/controller"
+	"github.com/probelabs/miso/internal/deployment"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"golang.org/x/net/netutil"

@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/TykTechnologies/miso/internal/client"
+	"github.com/probelabs/miso/internal/client"
 )
 
 // Main runs the normal command line and exits on errors. A distributor can
