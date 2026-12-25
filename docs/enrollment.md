@@ -2,20 +2,31 @@
 
 ## Developer experience
 
-Connect the assigned Mac to the company tailnet. On a managed deployment, run `miso machine create` once and `miso open` whenever you want a shell. The VM stays off the tailnet. A new VM boots during provisioning. Checking an existing assignment leaves its power state alone. A new device cannot automatically take over an existing VM.
+Connect the assigned Mac to the company tailnet. Run `miso machine create` once and `miso open` whenever you want a shell. The VM stays off the tailnet. A new VM boots during provisioning. Checking an existing assignment leaves its power state alone. A new device cannot automatically take over an existing VM.
 
 | What you see | What to do |
 |---|---|
 | Waiting for assignment | Leave the CLI running. After an interruption or 15 minutes without progress, rerun the same command on the same Mac. |
-| Self-service is not configured | Use [manual enrollment](../README.md#manual-enrollment) or your organization’s configured installer. A developer should never supply an unverified controller address. |
+| No controller or multiple candidates | Confirm the company tailnet and run `miso machine discover`. Ask your operator to check controller visibility, tags and grants. |
+| Controller or certificate changed | Stop and confirm the deployment with your operator. Keep your existing keys and assignment. |
+| Unattended enrollment denied | Check the approved stable tailnet ID and controller tag. Never copy a discovered ID into an automatic trust policy without independent verification. |
+| Self-service unavailable | Follow your operator’s [managed setup](organization.md#prepare-the-public-enrollment-file) or [manual enrollment](../README.md#manual-enrollment) instructions. |
 | Assignment conflict | Keep your existing keys. Verify a device change or replacement with the operator. |
 | Capacity reached | No new machine was allocated. Ask the operator about capacity before retrying. |
 | Access denied | Verify the corporate Tailscale account, device validity and access grant. |
 | Device certificate nearing expiry | Follow [renewal](rotation.md). |
 
+## Controller trust
+
+`miso machine discover` inspects the active tailnet and prints JSON without saving trust or requesting a VM. Discovery uses the existing enrollment listener on TCP 8443. There is no extra service to deploy.
+
+For a new assignment, a bundled controller identity or a managed enrollment file takes precedence. Fix invalid managed configuration at its source. Otherwise `miso machine create` asks you to verify the controller before enrolling. Compare the certificate fingerprint against the value supplied by your operator over a trusted channel. A hostname alone cannot establish identity.
+
+Existing assignments retain their pinned controller. Discovery never silently replaces a changed certificate. If your organization runs unattended agents, see [automatic approval](organization.md#automatic-approval-for-agents).
+
 ## How access works
 
-The [controller](../cmd/miso-controller/main.go) checks its stable tailnet ID and uses [Tailscale WhoIs](https://tailscale.com/docs/features/tsnet/how-to/create-basic-tsnet-app) on the actual incoming connection. [Peer checks](../internal/controller/identity.go) bind the user ID, login, stable node ID and source address. Shared, tagged and expired devices are denied. An email address alone cannot establish ownership.
+The [controller](../cmd/miso-controller/main.go) checks its stable tailnet ID and uses [Tailscale WhoIs](https://tailscale.com/docs/features/tsnet/how-to/create-basic-tsnet-app) on the actual incoming connection. [Peer checks](../internal/controller/identity.go) bind the user ID, login, stable node ID and source address. Shared, tagged and expired developer devices are denied. The discovery tag belongs on the controller only. An email address alone cannot establish ownership.
 
 1. The Mac creates its own device and SSH keys. Each enrollment poll opens a fresh TLS 1.3 connection to port 8443. The TLS transcript proves possession of the device key. Session resumption and keepalive are disabled there. The only request fields are the device certificate and public SSH key.
 2. The controller checks the application grant, reserves one operator-defined slot for that identity and refreshes authorization on each authenticated poll. Concurrent retries return the same reservation. A different device, duplicate key or existing assignment cannot be silently substituted.
@@ -31,7 +42,7 @@ Self-service is off when the controller's `Enrollment` field is absent. Keep the
 
 * Install the worker and the controller's exchange mounts using the [runbook](provisioner.md). Add `"Enrollment":{"Pool":[{"Slot":"pilot02","Generation":"g1","IP":"10.90.40.133"}]}` to the controller configuration. Use a new address and generation, never an existing VM.
 * Use [Tailscale grants](https://tailscale.com/docs/reference/syntax/grants) to allow the eligible employee group TCP 443 and 8443 to this controller only. Grant the same group the controller-specific application capability `"app":{"example.org/miso":[{}]}` at the same destination. Match the capability compiled into the deployment. Check the effective policy including existing grants.
-* Distribute `/etc/miso/enrollment.json` through authenticated device management. Its only fields are `address` (the controller's Tailscale IPv4 address with port 443) and `server_ca_pem` (the exact public server leaf PEM used by this controller). Verify these out of band. Use a root-owned directory with mode 0755 and root-owned file with mode 0644. Never distribute a server private key.
+* For managed enrollment, distribute `/etc/miso/enrollment.json` through authenticated device management. Its only fields are `address` (the controller's Tailscale IPv4 address with port 443) and `server_ca_pem` (the exact public server leaf PEM used by this controller). Verify these out of band. Use a root-owned directory with mode 0755 and root-owned file with mode 0644. Never distribute a server private key.
 * Configure the existing root-owned OTLP file via `MISO_OTLP_CONFIG_FILE`. Include the actual root volume throughput for each slot in `root_throughput_mib_s`. In Bronto, count distinct `event_id` on `workstation.enrollment` by `outcome` for reservations and admissions. A restart can re-emit an admission. Use `workstation.sample` for running time and estimated spend. No login or key material is included in enrollment events.
 
 To pause new requests, block enrollment on port 8443 and stop the worker as described in the runbook. Keep port 443 and the app grant for active users. Preserve the pool and exchange records across restarts. Removing an app grant revokes dynamic access. It does not destroy the disk or free the slot.

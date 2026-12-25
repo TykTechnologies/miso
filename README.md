@@ -4,11 +4,11 @@ Miso is an open-source project from [ProbeLabs](https://github.com/probelabs). B
 
 **Setting up your organization?** [Start here](docs/organization.md). Configure your AWS account and tailnet, deploy one controller and worker, then give developers one install command. The reference setup supports macOS clients and up to 20 private Linux workstations in us-east-2.
 
-**Joining an existing team?** Connect to your company tailnet and use your team's installer below. Developers need no AWS credentials. You can also [run local checks](CONTRIBUTING.md) without cloud resources.
+**Joining an existing team?** Install the public CLI below and connect your Mac to the company tailnet. Developers need no AWS credentials or private GitHub access for discovery. You can also [run local checks](CONTRIBUTING.md) without cloud resources.
 
 ## Install on macOS
 
-Use a Go toolchain compatible with [go.mod](go.mod). Keep your Go binary directory on PATH. If your organization supplies a configured install command, use that command in place of the standalone build below. Both install the same CLI.
+Use a Go toolchain compatible with [go.mod](go.mod). The same command works across organizations using Tailscale discovery. If your team distributes a managed build, follow its instructions instead.
 
 ```sh
 go install github.com/probelabs/miso/cmd/miso@latest
@@ -16,7 +16,7 @@ go install github.com/probelabs/miso/cmd/miso@latest
 
 Run `miso --help`. If your Go bin directory is missing from PATH, add the directory printed by `go env GOBIN` or, if empty, `$(go env GOPATH)/bin`.
 
-The standalone build uses an administrator-installed controller identity for first enrollment. A configured build includes the controller’s public identity. Neither build grants access to a VM. See [how to distribute the CLI](docs/organization.md#choose-how-developers-install-miso).
+Run `miso machine discover` on the company tailnet to inspect the controller in JSON. This read-only check creates no VM and leaves enrollment unchanged. Then [connect your Mac](#connect-your-mac).
 
 ## Discover commands
 
@@ -71,14 +71,15 @@ Replace `3000` with your VM app's port in both the check and the share command. 
 
 ## Connect your Mac
 
-Connect to your company tailnet, then run
+Connect to your company tailnet. Get the controller certificate fingerprint from your operator over a trusted channel. Confirm the first-use prompt only if the tailnet, controller and fingerprint match. Creating a workstation can start billing.
 
 ```sh
 miso machine create
-miso open
 ```
 
-First enrollment requires a configured controller, authorization and available capacity. Repeat the first command on the same Mac after an interruption. For daily use run `miso open`. Keep the executable at the same path when updating because your SSH profile refers to it.
+After enrollment, run `miso open` to connect. Miso remembers the approved controller. Repeat `miso machine create` on the same Mac after an interruption. Keep the executable at the same path when updating because your SSH profile refers to it.
+
+[Managed pins and automatic enrollment](docs/organization.md#choose-how-developers-install-miso) are available for organizations that provision devices or run agents. An unexpected identity change requires operator review.
 
 ### Manual enrollment
 
@@ -126,7 +127,7 @@ The reference deployment uses macOS clients, AWS EC2 in us-east-2, Amazon Linux 
 
 1. Copy [the example profile](profile.example.json) outside the repository. Replace the example AWS account, company domain, pilot login and private networks with your inventory.
 2. Run `python3 tools/configure.py /path/to/profile.json /path/to/new-private-build` from a clean checkout. This exports the committed tree and applies the profile locally. Keep the output private.
-3. Start with the [AWS setup guide](docs/aws-setup.md) to prepare the network and a tested Linux image. Then use the [team deployment guide](docs/team-operations.md) to plan and launch IAM roles, the controller and the worker. For device enrollment and distribution of a configured client, see [enrollment](docs/enrollment.md).
+3. Start with the [AWS setup guide](docs/aws-setup.md) to prepare the network and a tested Linux image. Then use the [team deployment guide](docs/team-operations.md) to plan and launch IAM roles, the controller and the worker. [Configure discovery](docs/organization.md#choose-how-developers-install-miso) for your tailnet and run the first enrollment.
 
 To customize a Linux image, add a reviewed `image/site/install.sh` in the generated tree. It runs as root during the build. Only include shell scripts. The builder includes them in the payload digest. Install any additional scripts as `/usr/local/bin/miso-NAME` for `NAME.sh` so the trial can verify their contents. Keep credentials out of the build.
 

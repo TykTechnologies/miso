@@ -128,7 +128,7 @@ The worker template starts the SSM agent during setup. Use the approved window t
 
 ## Onboard developers
 
-Once the controller and worker pass verification, [prepare the public enrollment file and distribute the CLI](organization.md#prepare-the-public-enrollment-file). Test one device before widening grants.
+Once the controller and worker pass verification, [configure discovery or distribute a managed pin](organization.md#choose-how-developers-install-miso). Review the effective Tailscale grants before tagging the controller. Test `miso machine discover` and one authorized enrollment before widening access.
 
 ## Recover interrupted bootstrap
 

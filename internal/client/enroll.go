@@ -45,12 +45,14 @@ func managedEnrollment(publicEnrollment string) (Config, error) {
 	return parseEnrollment(raw)
 }
 
+var errNoManagedEnrollment = errors.New("self-service is not configured on this Mac. Use miso login for manual enrollment")
+
 func readEnrollment(path string, owner uint32) (Config, error) {
 	for _, p := range []string{filepath.Dir(path), path} {
 		st, err := os.Lstat(p)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				return Config{}, errors.New("self-service is not configured on this Mac. Use miso login for manual enrollment")
+				return Config{}, errNoManagedEnrollment
 			}
 			return Config{}, err
 		}
@@ -80,8 +82,8 @@ func parseEnrollment(raw []byte) (Config, error) {
 	return c, nil
 }
 
-func createMachine(ctx context.Context, dir, publicEnrollment string) error {
-	c, err := managedEnrollment(publicEnrollment)
+func createMachine(ctx context.Context, dir, publicEnrollment string, op operation) error {
+	c, err := enrollmentConfig(ctx, dir, publicEnrollment, op)
 	if err != nil {
 		return err
 	}

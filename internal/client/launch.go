@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/term"
@@ -63,8 +64,27 @@ func parse(args []string) (operation, error) {
 			if len(args) == 2 && args[1] == "hibernate" {
 				return operation{action: "sleep"}, nil
 			}
-			if len(args) == 2 && args[1] == "create" {
-				return operation{action: "create"}, nil
+			if len(args) == 2 && args[1] == "discover" {
+				return operation{action: "discover"}, nil
+			}
+			if len(args) >= 2 && args[1] == "create" {
+				op := operation{action: "create"}
+				for _, a := range args[2:] {
+					switch {
+					case a == "--trust=managed" && op.mode == "":
+						op.mode = "managed"
+					case a == "--trust=tailnet" && op.mode == "":
+						op.mode = "tailnet"
+					case strings.HasPrefix(a, "--tailnet=") && len(a) > len("--tailnet=") && op.args == nil:
+						op.args = []string{strings.TrimPrefix(a, "--tailnet=")}
+					default:
+						return operation{}, usageError(args)
+					}
+				}
+				if (op.mode == "tailnet") != (len(op.args) > 0) {
+					return operation{}, errors.New("automatic trust requires --trust=tailnet --tailnet=STABLE_ID")
+				}
+				return op, nil
 			}
 			if len(args) == 4 && args[1] == "resize" && args[2] == "--size" {
 				switch args[3] {
@@ -161,6 +181,9 @@ func Launch(ctx context.Context, args []string, publicEnrollment string) error {
 	if err != nil {
 		return err
 	}
+	if op.action == "discover" {
+		return showDiscovery(ctx, os.Stdout)
+	}
 	var local preferencesFile
 	if op.action == "open" || (op.action == "config" && op.mode != "effective") {
 		path, err := preferencesPath()
@@ -201,7 +224,7 @@ func Launch(ctx context.Context, args []string, publicEnrollment string) error {
 			return err
 		}
 		if op.action == "create" {
-			return createMachine(ctx, home, publicEnrollment)
+			return createMachine(ctx, home, publicEnrollment, op)
 		}
 		message, e := prepareRequest(ctx, home)
 		if e == nil {

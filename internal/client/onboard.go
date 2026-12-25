@@ -206,7 +206,7 @@ func prepareWithStore(ctx context.Context, dir string, store func(Config, contex
 	if err != nil {
 		return "", err
 	}
-	if len(entries) == 0 {
+	if len(entries) == 0 || (len(entries) == 1 && entries[0].Name() == discoveryFile && entries[0].Type().IsRegular()) {
 		if err = stageRequest(ctx, dir, store); err != nil {
 			return "", err
 		}

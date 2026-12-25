@@ -10,7 +10,7 @@ The operator deploys the service once. Developers install a Mac CLI, connect to 
 | Address space | Two distinct unused /24 networks within 10.0.0.0/8. The shared deployment uses the **team** network. |
 | Eligible users | A company email domain, stable tailnet ID, a group of approved users and their own Macs. |
 | Budget | Up to 20 standard workstations. Review the [cost model](costs.md), regional quotas, and the worker's planning limit before launching anything. Set separate AWS billing alerts. |
-| Distribution | Use device management for the public CLI or a small private Go installer to provide a single command. |
+| Distribution | The public CLI discovers the controller over Tailscale. A managed file or private installer is optional. |
 
 ## Configure and deploy once
 
@@ -39,7 +39,46 @@ Review and record the selected commit. Edit [the copied profile](../profile.exam
 3. Limit access to the new controller on TCP 443 and 8443. Grant the same eligible group the application capability `<domain>/miso` on that controller. For `example.org` the capability is `example.org/miso`. Check the effective policy including inherited access. Start with one pilot user. See [identity checks](enrollment.md#how-access-works).
 4. Verify the worker is polling, the controller is reachable and the deployment's temporary IAM access has closed. Keep the state directory and reviewed commit available for [recovery](team-operations.md#recover-interrupted-bootstrap).
 
+## Choose how developers install Miso
+
+For most teams, everyone installs the same public CLI. No private installer repository, AWS credentials on Macs or new inbound ports are required.
+
+```sh
+go install github.com/probelabs/miso/cmd/miso@latest
+```
+
+### Configure Tailscale discovery
+
+1. Restrict ownership of [the Tailscale tag](https://tailscale.com/docs/features/tags) `tag:miso-controller` to trusted administrators. Tagging a node changes its identity. Review the existing TCP and application grants before applying the tag to the controller. Leave developer devices untagged.
+2. Ensure each eligible Mac sees one tagged controller. On a test Mac connected to the company tailnet, run `miso machine discover`. It reads the controller certificate through the existing TCP 8443 listener and prints JSON without enrolling the Mac, saving trust or creating a VM.
+3. Compare `tailnet_id`, `node_id` and `address` with the approved inventory. Compare `sha256` with the operator-side fingerprint below. Share the approved tailnet and fingerprint using a trusted internal channel. Keep the deployment journal private.
+
+Run this on the operator machine using the reviewed `STATE` from setup. It prints the SHA-256 digest of the controller’s public certificate, a 64-character lowercase hexadecimal string.
+
+```sh
+python3 - <<'PY'
+import hashlib, json, os, pathlib, ssl
+pins = pathlib.Path(os.environ["STATE"]) / "config" / "controller-pins.json"
+cert = json.loads(pins.read_text())["front"]
+print(hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest())
+PY
+```
+
+For interactive setup, continue to [the first developer session](#first-developer-session). For existing deployments, interactive discovery also supports an untagged controller with the exact MagicDNS name `miso-team`. Users must supply the operator’s full fingerprint.
+
+### Automatic approval for agents
+
+Use this only after authorizing a billable VM. Set `TAILNET_ID` from your independently approved inventory. The stable ID is the `tailnet` value in your reviewed `inventory.json`. Never derive the expected value from the active network at runtime.
+
+```sh
+miso machine create --trust=tailnet --tailnet="$TAILNET_ID"
+```
+
+Automatic approval requires a matching stable tailnet ID and exactly one controller with `tag:miso-controller`. A hostname cannot authorize unattended enrollment. Existing assignments and managed pins retain their trust settings. On an identity mismatch, stop and review the controller with the operator.
+
 ## Prepare the public enrollment file
+
+Skip this section when using discovery. For managed fleets, choose either device management or a configured build below. Use `miso machine create --trust=managed` to require managed configuration. A managed pin takes precedence over discovery even without this flag.
 
 Use the registered controller's **Tailscale IPv4 address**, never its AWS subnet address. Check the address, tailnet, controller identity and certificate fingerprint independently against the reviewed deployment. From the operator shell, set `CONTROLLER_IP` to the verified address without a port. The following creates a new file containing only the address and public server certificate.
 
@@ -62,15 +101,9 @@ PY
 
 Never distribute the state directory, `relay.json`, AWS credentials or private keys. This file establishes which controller the CLI trusts. The controller still checks each user's device and permission.
 
-## Choose how developers install Miso
-
 ### Option A — Public CLI with device management
 
-Use your authenticated management system to install the file as `/etc/miso/enrollment.json` on each eligible Mac. Use root ownership for both directory and file with modes 0755 and 0644 respectively. Send developers this command.
-
-```sh
-go install github.com/probelabs/miso/cmd/miso@latest
-```
+Use your authenticated management system to install the file as `/etc/miso/enrollment.json` on each eligible Mac. Use root ownership for both directory and file with modes 0755 and 0644 respectively. Developers install [the public CLI](#choose-how-developers-install-miso).
 
 ### Option B — One company install command
 
@@ -111,14 +144,21 @@ GOPRIVATE=github.com/your-org go install github.com/your-org/workstations/cmd/mi
 
 ## First developer session
 
-Connect to the company tailnet on the Mac and run your team's install command. Put the Go binary directory on PATH. Check `command -v miso` and `miso --help`. With authorization for a new billable workstation, run the following commands.
+Connect to the company tailnet on the Mac and run your team's install command. Put the Go binary directory on PATH. Check `command -v miso` and `miso --help`. First enrollment can create a billable VM.
+
+When prompted by `miso machine create`, check the tailnet, your login and controller. Compare the fingerprint with the operator’s trusted copy. Type `yes` for a matching tagged controller. For an untagged `miso-team`, paste the full digest from your operator. Decline if anything differs.
 
 ```sh
 miso machine create
+```
+
+Once assigned, check the power state and open the remote shell.
+
+```sh
 miso status
 miso open
 ```
 
 Run `hostname` in the remote shell and `exit` to return. Try [sharing a port](../README.md#share-a-vm-port-with-teammates) using a sample app. Close the preview and idle sessions. Verify hibernation and resume, then check a second user's isolation and [certificate renewal](rotation.md) before wider rollout.
 
-If interrupted, repeat `miso machine create` on the same Mac. If self-service is missing, check that the installed binary is the company build or the managed file is present. For access or assignment errors, see [troubleshooting](enrollment.md#developer-experience).
+If interrupted, repeat `miso machine create` on the same Mac. For discovery, access or assignment errors, see [troubleshooting](enrollment.md#developer-experience).
