@@ -1,0 +1,31 @@
+[Unit]
+Description=Receive the signed first Miso assignment
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/miso-enrollment/ready/miso01.json
+
+[Service]
+Type=simple
+User=misoexchange
+Group=misoexchange
+SupplementaryGroups=misopublic
+ExecStart=/usr/bin/python3 -I -B /opt/miso-controller/pilot-exchange.py
+UMask=0077
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadOnlyPaths=/var/lib/miso-enrollment/requests
+ReadWritePaths=/var/lib/miso-enrollment/ready
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=169.254.169.254
+CapabilityBoundingSet=
+MemoryMax=128M
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

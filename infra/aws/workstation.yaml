@@ -1,0 +1,196 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: One immutable personal workstation generation. Launch only via a reviewed change in the designated AWS account.
+Parameters:
+  PerimeterStack:
+    Type: String
+    AllowedPattern: 'miso-workstations-perimeter(-[a-z0-9-]+)?'
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Description: Approved sealed AMI only.
+  HostOctet:
+    Type: String
+    Description: Unique private address suffix in this generation. Never accept a user-selected address.
+    AllowedPattern: '13[2-9]|1[4-8][0-9]|190'
+  Slot:
+    Type: String
+    AllowedPattern: '[a-z0-9][a-z0-9-]{0,23}'
+  Generation:
+    Type: String
+    AllowedPattern: '[a-z0-9][a-z0-9-]{0,23}'
+  Owner:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9_-]{4,64}'
+    Description: Opaque immutable owner identifier. Never an email, hostname or display name.
+  Size:
+    Type: String
+    AllowedValues: [standard, memory, large]
+    Default: standard
+  RootThroughput:
+    Type: Number
+    AllowedValues: [125, 250, 500]
+    Default: 125
+  EnrollmentSecretArn:
+    Type: String
+    AllowedPattern: 'arn:aws:secretsmanager:us-east-2:123456789012:secret:miso-workstations/[a-z0-9-]{1,24}/[a-z0-9-]{1,24}/bootstrap-[A-Za-z0-9]{6}'
+    Description: AWS-managed Secrets Manager KMS key only. Secret value is never passed to CloudFormation.
+  Enrollment:
+    Type: String
+    AllowedValues: [open, closed]
+    Default: closed
+    Description: Set open on initial enrollment only. Immediately close after verified node registration, before allowing human access.
+  RestoreSnapshot:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|snap-[a-f0-9]{17})'
+    Description: Platform recovery only. Require verified same-owner data volume snapshot.
+Mappings:
+  Profiles:
+    standard: {Type: m6a.2xlarge}
+    memory: {Type: r7i.2xlarge}
+    large: {Type: m6a.4xlarge}
+Conditions:
+  Recovery: !Not [!Equals [!Ref RestoreSnapshot, '']]
+  Enrolling: !Equals [!Ref Enrollment, open]
+Resources:
+  GuestRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      Tags:
+        - {Key: MisoSlot, Value: !Ref Slot}
+        - {Key: MisoOwner, Value: !Ref Owner}
+        - {Key: MisoGeneration, Value: !Ref Generation}
+  # This grant is a leaf so revocation cannot trigger a dependency
+  # update of the protected profile, attachment or workstation.
+  EnrollmentGrant:
+    Type: AWS::IAM::Policy
+    Condition: Enrolling
+    Properties:
+      PolicyName: FetchEnrollment
+      Roles: [!Ref GuestRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Ref EnrollmentSecretArn
+            Condition:
+              StringEquals:
+                aws:ResourceTag/MisoSlot: !Ref Slot
+                aws:ResourceTag/MisoGeneration: !Ref Generation
+                aws:ResourceTag/MisoOwner: !Ref Owner
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref GuestRole]
+  Data:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AvailabilityZone: !ImportValue
+        Fn::Sub: '${PerimeterStack}-Zone'
+      Encrypted: true
+      Size: 172
+      VolumeType: gp3
+      SnapshotId: !If [Recovery, !Ref RestoreSnapshot, !Ref AWS::NoValue]
+      Tags:
+        - {Key: Name, Value: !Sub '${Slot}-${Generation}-data'}
+        - {Key: MisoWorkstation, Value: durable-data}
+        - {Key: MisoSlot, Value: !Ref Slot}
+        - {Key: MisoGeneration, Value: !Ref Generation}
+        - {Key: MisoOwner, Value: !Ref Owner}
+  Node:
+    Type: AWS::EC2::Instance
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: !FindInMap [Profiles, !Ref Size, Type]
+      DisableApiTermination: true
+      InstanceInitiatedShutdownBehavior: stop
+      HibernationOptions: {Configured: true}
+      IamInstanceProfile: !Ref Profile
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+        InstanceMetadataTags: disabled
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: false
+          PrivateIpAddress: !Join
+            - '.'
+            - - !ImportValue
+                Fn::Sub: '${PerimeterStack}-Prefix'
+              - !Ref HostOctet
+          SubnetId: !ImportValue
+            Fn::Sub: '${PerimeterStack}-Subnet'
+          GroupSet:
+            - !ImportValue
+              Fn::Sub: '${PerimeterStack}-SecurityGroup'
+          DeleteOnTermination: true
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            Encrypted: true
+            DeleteOnTermination: true
+            VolumeType: gp3
+            VolumeSize: 128
+            Throughput: !Ref RootThroughput
+      PropagateTagsToVolumeOnCreation: true
+      Tags:
+        - {Key: Name, Value: !Sub '${Slot}-${Generation}'}
+        - {Key: MisoWorkstation, Value: managed}
+        - {Key: MisoSlot, Value: !Ref Slot}
+        - {Key: MisoGeneration, Value: !Ref Generation}
+        - {Key: MisoOwner, Value: !Ref Owner}
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            set -euo pipefail
+            [[ '${AWS::AccountId}' == 123456789012 && '${AWS::Region}' == us-east-2 ]] || exit 1
+            export MISO_SLOT='${Slot}' MISO_GENERATION='${Generation}' MISO_REGION='${AWS::Region}' MISO_DATA_VOLUME_ID='${Data}'
+            export MISO_OWNER='${Owner}' MISO_RESTORE=false
+            if [[ -n '${RestoreSnapshot}' ]]; then export MISO_RESTORE=true; fi
+            export MISO_ENROLLMENT_ARN='${EnrollmentSecretArn}'
+            [[ "$MISO_ENROLLMENT_ARN" == arn:aws:secretsmanager:us-east-2:123456789012:secret:miso-workstations/${Slot}/${Generation}/bootstrap-* ]] || exit 1
+            export MISO_PRIVATE_IP='${Prefix}.${HostOctet}' MISO_CONTROLLER_IP='${Prefix}.36'
+            export MISO_PROXY_URL='http://${Prefix}.52:3128'
+            exec /usr/local/sbin/miso-first-boot
+          - Prefix: !ImportValue
+              Fn::Sub: '${PerimeterStack}-Prefix'
+  DataAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: {Device: /dev/sdf, InstanceId: !Ref Node, VolumeId: !Ref Data}
+  SelfStop:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: SelfStop
+      Roles: [!Ref GuestRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: ec2:StopInstances
+            Resource: !Sub 'arn:aws:ec2:us-east-2:123456789012:instance/${Node}'
+            Condition:
+              ArnEquals:
+                ec2:SourceInstanceARN: !Sub 'arn:aws:ec2:us-east-2:123456789012:instance/${Node}'
+              StringEquals:
+                aws:ResourceTag/MisoWorkstation: managed
+                aws:ResourceTag/MisoSlot: !Ref Slot
+                aws:ResourceTag/MisoGeneration: !Ref Generation
+                aws:ResourceTag/MisoOwner: !Ref Owner
+Outputs:
+  InstanceId: {Value: !Ref Node}
+  DataVolumeId: {Value: !Ref Data}
+  GuestRoleArn: {Value: !GetAtt GuestRole.Arn}
+  GuestName: {Value: !Sub '${Slot}-${Generation}'}

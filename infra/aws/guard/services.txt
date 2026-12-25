@@ -1,0 +1,85 @@
+# HTTPS only. Single origins, no wildcard or user-supplied domains.
+# Enrollment and hibernation
+secretsmanager.us-east-2.amazonaws.com
+ec2.us-east-2.amazonaws.com
+# GitHub source, releases, API, build containers
+github.com
+api.github.com
+codeload.github.com
+raw.githubusercontent.com
+objects.githubusercontent.com
+release-assets.githubusercontent.com
+github-releases.githubusercontent.com
+pkg-containers.githubusercontent.com
+ghcr.io
+auth.docker.io
+registry-1.docker.io
+production.cloudflare.docker.com
+# Language package and development tools
+proxy.golang.org
+sum.golang.org
+go.dev
+dl.google.com
+storage.googleapis.com
+registry.npmjs.org
+pypi.org
+files.pythonhosted.org
+update.code.visualstudio.com
+vscode.download.prss.microsoft.com
+# Account authentication and approved model service endpoints
+api.anthropic.com
+platform.claude.com
+claude.ai
+claude.com
+downloads.claude.ai
+api.openai.com
+auth.openai.com
+chatgpt.com
+# Other verified toolchain origins
+registry.yarnpkg.com
+nodejs.org
+get.helm.sh
+dl.k8s.io
+mcr.microsoft.com
+# Developer documentation, package sources and tooling
+docs.github.com
+docs.docker.com
+pkg.go.dev
+golang.org
+docs.python.org
+docs.npmjs.com
+www.npmjs.com
+registry.npmjs.com
+deno.land
+jsr.io
+bun.sh
+crates.io
+index.crates.io
+static.crates.io
+static.rust-lang.org
+sh.rustup.rs
+docs.rs
+rubygems.org
+index.rubygems.org
+repo.maven.apache.org
+repo1.maven.org
+plugins.gradle.org
+plugins-artifacts.gradle.org
+services.gradle.org
+downloads.gradle.org
+api.nuget.org
+globalcdn.nuget.org
+repo.packagist.org
+getcomposer.org
+# Container tooling, browser tests and IDEs
+registry.k8s.io
+quay.io
+cdn.playwright.dev
+playwright.download.prss.microsoft.com
+marketplace.visualstudio.com
+open-vsx.org
+code.visualstudio.com
+kubernetes.io
+helm.sh
+releases.hashicorp.com
+registry.terraform.io

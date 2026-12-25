@@ -1,0 +1,71 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Isolated Miso team roles on the existing private Miso VPC. No internet ingress.
+Parameters:
+  VpcId: {Type: 'AWS::EC2::VPC::Id'}
+  GuardGroup: {Type: 'AWS::EC2::SecurityGroup::Id'}
+Resources:
+  Exchange:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      OwnershipControls: {Rules: [{ObjectOwnership: BucketOwnerEnforced}]}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+  TLS:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Exchange
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt Exchange.Arn, !Sub '${Exchange.Arn}/*']
+            Condition: {Bool: {'aws:SecureTransport': 'false'}}
+  Worker:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: No inbound, AWS API access via NAT
+      VpcId: !Ref VpcId
+      SecurityGroupEgress: [{IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}]
+  Guest:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref VpcId
+      GroupDescription: Team guests can only reach the egress proxy
+      SecurityGroupEgress: [{IpProtocol: tcp, FromPort: 3128, ToPort: 3128, DestinationSecurityGroupId: !Ref GuardGroup}]
+  Relay:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref VpcId
+      GroupDescription: Team relay only, no inbound
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 22, ToPort: 22, DestinationSecurityGroupId: !Ref Guest}
+        - {IpProtocol: tcp, FromPort: 9443, ToPort: 9443, DestinationSecurityGroupId: !Ref Guest}
+  ProxyInbound:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref GuardGroup, SourceSecurityGroupId: !Ref Guest, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  GuestSSH:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref Guest, SourceSecurityGroupId: !Ref Relay, IpProtocol: tcp, FromPort: 22, ToPort: 22}
+  GuestStatus:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref Guest, SourceSecurityGroupId: !Ref Relay, IpProtocol: tcp, FromPort: 9443, ToPort: 9443}
+Outputs:
+  BucketName: {Value: !Ref Exchange}
+  SecurityGroupId:
+    Value: !Ref Guest
+    Export: {Name: !Sub '${AWS::StackName}-SecurityGroup'}
+  RelaySecurityGroupId:
+    Value: !Ref Relay
+    Export: {Name: !Sub '${AWS::StackName}-RelaySecurityGroup'}
+  WorkerSecurityGroupId: {Value: !Ref Worker}

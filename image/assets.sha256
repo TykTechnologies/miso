@@ -1,0 +1,21 @@
+# Linux amd64. SHA-256 of the complete upstream archive, HTTPS URL.
+7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  https://dl.google.com/go/go1.27.4.linux-amd64.tar.gz
+e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17  https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz
+6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd  https://dl.k8s.io/release/v1.38.0/bin/linux/amd64/kubectl
+dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372  https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64
+903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4  https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64
+14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64
+82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03  https://github.com/go-task/task/releases/download/v3.55.0/task_linux_amd64.tar.gz
+09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e  https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz
+e72cf723a4a660438862282e8aecf3885fc8123e88bfcad534cf6b941a354b75  https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-linux-amd64-v3.8.1.tar.gz
+54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0  https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz
+46f17ec11a31c78aee697c1e588924b8a3c85d72ffbd10690f6b617a331e4bd8  https://github.com/protocolbuffers/protobuf/releases/download/v37.1/protoc-37.1-linux-x86_64.zip
+aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+e73b870f10846ac04b96539f81a51f3ff7e55afd24b0488ee9ffc3d82d5dc420  https://github.com/go-delve/delve/releases/download/v1.28.0/dlv_1.28.0_linux_amd64.tar.gz
+ad66aaf16f3e2181cf674742a61da2fb09a7c848fc432b6ad49b994004f4cc6f  https://github.com/probelabs/probe/releases/download/v0.6.0-rc356/probe-v0.6.0-rc356-x86_64-unknown-linux-musl.tar.gz
+49294f3db12fce620536fbc03b15a41d7c3a6d3abd301259ea049be966759898  https://registry.npmjs.org/@probelabs/visor/-/visor-0.1.212.tgz
+d6171f94a00222373b9d7ee93b5c052f1d89776c0b549e55e286626a1c430c56  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.357.tgz
+237ce4730665925c4d49d870daf3a26605a24fdc60987abc939c47085ab44571  https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz
+572dae9215ae554dcb8356ca57ca636766ca7968bf0acee666156c06dc2af1c2  https://registry.npmjs.org/playwright/-/playwright-1.66.1.tgz
+278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743  https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.1.tgz

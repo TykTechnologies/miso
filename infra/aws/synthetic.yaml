@@ -1,0 +1,166 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Disposable, non-human isolated image builder or benchmark node. No user credentials or SSH access.
+Parameters:
+  PrivateSubnetId:
+    Type: AWS::EC2::Subnet::Id
+  BuildSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+  BucketName:
+    Type: String
+    AllowedPattern: '[a-z0-9-]{3,63}'
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+  Purpose:
+    Type: String
+    Default: builder
+    AllowedValues: [builder, benchmark]
+  ImageId:
+    Description: Leave unset for full AL2023. Set the sealed candidate AMI ID to exercise its first-boot path.
+    Type: String
+    Default: ''
+    AllowedPattern: '(|ami-[a-f0-9]{17})'
+  InstanceType:
+    Type: String
+    Default: m6a.2xlarge
+    AllowedValues: [m6a.2xlarge, r7i.2xlarge, m6a.4xlarge]
+  RootThroughput:
+    Type: Number
+    Default: 125
+    AllowedValues: [125, 250, 500]
+  Generation:
+    Type: String
+    Default: test1
+    AllowedPattern: '[a-z0-9][a-z0-9-]{0,23}'
+Conditions:
+  Benchmark: !Equals [!Ref Purpose, benchmark]
+  Candidate: !Not [!Equals [!Ref ImageId, '']]
+  RunFirstBoot: !And [!Condition Benchmark, !Condition Candidate]
+Resources:
+  MachineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: SyntheticRunCommandOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:UpdateInstanceInformation
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenDataChannel
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: us-east-2
+              - Effect: Allow
+                Action: [ssm:GetDocument, ssm:DescribeDocument]
+                Resource: 'arn:aws:ssm:us-east-2::document/AWS-RunShellScript'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:aws:s3:::${BucketName}/inputs/*'
+  MachineProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref MachineRole]
+  Scratch:
+    Type: AWS::EC2::Volume
+    Condition: Benchmark
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      AvailabilityZone: !Ref AvailabilityZone
+      Encrypted: true
+      VolumeType: gp3
+      Size: 172
+      Tags:
+        - {Key: MisoWorkstation, Value: synthetic}
+        - {Key: MisoGeneration, Value: !Ref Generation}
+  Node:
+    Type: AWS::EC2::Instance
+    Properties:
+      AvailabilityZone: !Ref AvailabilityZone
+      InstanceType: !Ref InstanceType
+      ImageId: !If [Candidate, !Ref ImageId, '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}']
+      InstanceInitiatedShutdownBehavior: stop
+      HibernationOptions:
+        Configured: !If [Benchmark, true, false]
+      IamInstanceProfile: !Ref MachineProfile
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+        InstanceMetadataTags: disabled
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: false
+          SubnetId: !Ref PrivateSubnetId
+          GroupSet: [!Ref BuildSecurityGroupId]
+          DeleteOnTermination: true
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            Encrypted: true
+            DeleteOnTermination: true
+            VolumeType: gp3
+            VolumeSize: 128
+            Throughput: !Ref RootThroughput
+      PropagateTagsToVolumeOnCreation: true
+      Tags:
+        - {Key: MisoWorkstation, Value: synthetic}
+        - {Key: MisoSlot, Value: !Ref Purpose}
+        - {Key: MisoGeneration, Value: !Ref Generation}
+        - {Key: MisoOwner, Value: validation-only}
+        - {Key: Name, Value: !Sub '${AWS::StackName}-${Purpose}'}
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            set -euo pipefail
+            systemctl mask --now sshd.service
+            # SSM Run Command remains usable while the interactive worker is disabled.
+            mkdir -p /etc/systemd/system/amazon-ssm-agent.service.d
+            printf '%s\n' '[Service]' 'InaccessiblePaths=-/usr/bin/ssm-session-worker' >/etc/systemd/system/amazon-ssm-agent.service.d/10-no-session.conf
+            systemctl daemon-reload
+            systemctl unmask amazon-ssm-agent.service
+            systemctl enable amazon-ssm-agent.service
+            systemctl restart amazon-ssm-agent.service
+            if [[ '${RunInit}' == yes ]]; then
+              export MISO_SYNTHETIC=true MISO_OWNER=validation-only MISO_RESTORE=false MISO_SLOT='${Purpose}' MISO_GENERATION='${Generation}' MISO_REGION='${AWS::Region}' MISO_DATA_VOLUME_ID='${Volume}'
+              /usr/local/sbin/miso-first-boot
+            fi
+          - RunInit: !If [RunFirstBoot, 'yes', 'no']
+            Volume: !If [Benchmark, !Ref Scratch, '']
+  DataAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Condition: Benchmark
+    Properties: {Device: /dev/sdf, InstanceId: !Ref Node, VolumeId: !Ref Scratch}
+  BenchmarkSelfStop:
+    Type: AWS::IAM::Policy
+    Condition: Benchmark
+    Properties:
+      PolicyName: SelfStop
+      Roles: [!Ref MachineRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: ec2:StopInstances
+            Resource: !Sub 'arn:aws:ec2:us-east-2:123456789012:instance/${Node}'
+            Condition:
+              StringEquals:
+                aws:ResourceTag/MisoWorkstation: synthetic
+                aws:ResourceTag/MisoOwner: validation-only
+                aws:ResourceTag/MisoSlot: benchmark
+                aws:ResourceTag/MisoGeneration: !Ref Generation
+Outputs:
+  InstanceId: {Value: !Ref Node}
+  DataVolumeId: {Condition: Benchmark, Value: !Ref Scratch}
+  MachineRoleArn: {Value: !GetAtt MachineRole.Arn}

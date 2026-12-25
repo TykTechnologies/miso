@@ -1,0 +1,195 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private userspace Tailscale controller and fixed-destination relay, no machine administration on developer devices.
+Parameters:
+  PerimeterStack:
+    Type: String
+    Default: miso-workstations-perimeter
+    AllowedPattern: 'miso-workstations-perimeter(-[a-z0-9-]+)?'
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Description: Pinned AL2023 full x86_64 AMI, never a developer or build AMI.
+  Generation:
+    Type: String
+    AllowedPattern: '[a-z0-9][a-z0-9-]{0,23}'
+  BucketName:
+    Type: String
+    AllowedPattern: '[a-z0-9-]{3,63}'
+  ControllerSHA256:
+    Type: String
+    AllowedPattern: '[a-f0-9]{64}'
+  EnrollmentSecretArn:
+    Type: String
+    AllowedPattern: 'arn:aws:secretsmanager:us-east-2:123456789012:secret:miso-workstations/controller/[a-z0-9-]{1,24}/bootstrap-[A-Za-z0-9]{6}'
+  Bootstrap:
+    Type: String
+    AllowedValues: [open, closed]
+    Default: closed
+  InstallOperatorAgent:
+    Type: String
+    AllowedValues: [enabled, disabled]
+    Default: disabled
+    Description: Immutable launch flag. Mask the agent out-of-band after enrollment, then revoke the diagnostics role policy.
+  OperatorDiagnostics:
+    Type: String
+    AllowedValues: [enabled, disabled]
+    Default: disabled
+  InstanceArns:
+    Type: CommaDelimitedList
+    AllowedPattern: '(none|arn:aws:ec2:us-east-2:123456789012:instance/i-[a-f0-9]{17})'
+    Description: Explicit verified ARN list for controller starts. Use none only for an unassigned controller.
+Conditions:
+  HasGuests: !Not [!Equals [!Join [',', !Ref InstanceArns], 'none']]
+  FetchArtifact: !Equals [!Ref Bootstrap, open]
+  Diagnostics: !Equals [!Ref OperatorDiagnostics, enabled]
+Resources:
+  ControllerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: WakeApprovedWorkstations
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: us-east-2
+                    cloudwatch:namespace: Miso/Workstations
+              - Effect: Allow
+                Action: ec2:DescribeInstances
+                Resource: '*'
+                Condition: {StringEquals: {'aws:RequestedRegion': us-east-2}}
+              - !If
+                - HasGuests
+                - Effect: Allow
+                  Action: ec2:StartInstances
+                  Resource: !Ref InstanceArns
+                  Condition:
+                    StringEquals:
+                      aws:ResourceTag/MisoWorkstation: managed
+                    'Null':
+                      aws:ResourceTag/MisoOwner: 'false'
+                      aws:ResourceTag/MisoSlot: 'false'
+                      aws:ResourceTag/MisoGeneration: 'false'
+                - !Ref AWS::NoValue
+        - !If
+          - FetchArtifact
+          - PolicyName: FetchApprovedController
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: s3:GetObject
+                  Resource: !Sub 'arn:aws:s3:::${BucketName}/controller/${ControllerSHA256}.tar.gz'
+                - Effect: Allow
+                  Action: secretsmanager:GetSecretValue
+                  Resource: !Ref EnrollmentSecretArn
+                  Condition:
+                    StringEquals:
+                      aws:ResourceTag/MisoSlot: controller
+                      aws:ResourceTag/MisoGeneration: !Ref Generation
+          - !Ref AWS::NoValue
+        - !If
+          - Diagnostics
+          - PolicyName: NonInteractiveDiagnostics
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - ssm:UpdateInstanceInformation
+                    - ssmmessages:CreateControlChannel
+                    - ssmmessages:OpenControlChannel
+                    - ssmmessages:CreateDataChannel
+                    - ssmmessages:OpenDataChannel
+                  Resource: '*'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: us-east-2
+          - !Ref AWS::NoValue
+  ControllerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ControllerRole]
+  Controller:
+    Type: AWS::EC2::Instance
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      InstanceType: t3.small
+      ImageId: !Ref ImageId
+      IamInstanceProfile: !Ref ControllerProfile
+      DisableApiTermination: true
+      InstanceInitiatedShutdownBehavior: stop
+      MetadataOptions: {HttpTokens: required, HttpPutResponseHopLimit: 1, InstanceMetadataTags: disabled}
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: false
+          PrivateIpAddress: !Join
+            - '.'
+            - - !ImportValue
+                Fn::Sub: '${PerimeterStack}-Prefix'
+              - '36'
+          SubnetId: !ImportValue
+            Fn::Sub: '${PerimeterStack}-RelaySubnet'
+          GroupSet:
+            - !ImportValue
+              Fn::Sub: '${PerimeterStack}-RelaySecurityGroup'
+          DeleteOnTermination: true
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: {Encrypted: true, DeleteOnTermination: true, VolumeType: gp3, VolumeSize: 32}
+      PropagateTagsToVolumeOnCreation: true
+      Tags:
+        - {Key: Name, Value: !Sub '${AWS::StackName}-controller'}
+        - {Key: MisoWorkstation, Value: controller}
+        - {Key: MisoGeneration, Value: !Ref Generation}
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            set -euo pipefail
+            [[ '${AWS::AccountId}' == 123456789012 && '${AWS::Region}' == us-east-2 ]] || exit 1
+            systemctl mask --now sshd
+            if [[ '${EnableOperator}' == enabled ]]; then
+              mkdir -p /etc/systemd/system/amazon-ssm-agent.service.d
+              printf '%s\n' '[Service]' 'InaccessiblePaths=-/usr/bin/ssm-session-worker' >/etc/systemd/system/amazon-ssm-agent.service.d/10-no-session.conf
+              systemctl daemon-reload
+              systemctl enable amazon-ssm-agent.service
+              systemctl restart amazon-ssm-agent.service
+            else
+              systemctl mask --now amazon-ssm-agent
+            fi
+            export MISO_ENROLLMENT_ARN='${EnrollmentSecretArn}' MISO_PRIVATE_IP='${Prefix}.36' MISO_REGION='${AWS::Region}' MISO_GENERATION='${Generation}'
+            [[ "$MISO_ENROLLMENT_ARN" == arn:aws:secretsmanager:us-east-2:123456789012:secret:miso-workstations/controller/${Generation}/bootstrap-* ]] || exit 1
+            umask 077
+            install -d -m 755 /opt/miso-controller
+            cd /opt/miso-controller
+            for i in {1..30}; do
+              aws --region us-east-2 s3api get-object --bucket '${BucketName}' --key 'controller/${ControllerSHA256}.tar.gz' bundle.tgz >/dev/null && break
+              sleep 5
+            done
+            echo '${ControllerSHA256}  bundle.tgz' | sha256sum -c -
+            tar -xzf bundle.tgz install.sh miso-controller hibernation.yaml
+            if [[ "$MISO_PRIVATE_IP" == 10.90.41.36 ]]; then
+              tar -xzf bundle.tgz pilot-exchange.py pilot-exchange.service
+            fi
+            chmod 755 miso-controller
+            rm -f bundle.tgz
+            bash ./install.sh
+            echo 'MISO_CONTROLLER_INSTALLED ${ControllerSHA256}' >/dev/console
+          - Prefix: !ImportValue
+              Fn::Sub: '${PerimeterStack}-Prefix'
+            EnableOperator: !Ref InstallOperatorAgent
+Outputs:
+  InstanceId: {Value: !Ref Controller}
+  ControllerRoleArn: {Value: !GetAtt ControllerRole.Arn}
+  RelayIp: {Value: !GetAtt Controller.PrivateIp}

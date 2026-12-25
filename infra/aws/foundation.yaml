@@ -1,0 +1,141 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Isolated Miso pilot VPC. One IPv4 NAT and private image-build subnet. No peers, public hosts or inbound rules.
+Parameters:
+  Zone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Default: us-east-2a
+  NetworkPrefix:
+    Type: String
+    Default: '10.90.40'
+    Description: First three octets of a dedicated, non-overlapping /24.
+    AllowedPattern: '10\.[0-9]{1,3}\.[0-9]{1,3}'
+Resources:
+  Network:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Sub '${NetworkPrefix}.0/24'
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - {Key: Name, Value: !Ref 'AWS::StackName'}
+  Internet:
+    Type: AWS::EC2::InternetGateway
+  Attachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {InternetGatewayId: !Ref Internet, VpcId: !Ref Network}
+  EgressSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: !Ref Zone
+      VpcId: !Ref Network
+      MapPublicIpOnLaunch: false
+      CidrBlock: !Sub '${NetworkPrefix}.0/28'
+      Tags:
+        - {Key: Name, Value: !Sub '${AWS::StackName}-nat-only'}
+  EgressRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Network}
+  EgressInternet:
+    Type: AWS::EC2::Route
+    DependsOn: Attachment
+    Properties:
+      RouteTableId: !Ref EgressRoutes
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Internet
+  EgressRoutesAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref EgressSubnet, RouteTableId: !Ref EgressRoutes}
+  Address:
+    Type: AWS::EC2::EIP
+    DependsOn: Attachment
+    Properties: {Domain: vpc}
+  Nat:
+    Type: AWS::EC2::NatGateway
+    DependsOn: [EgressInternet, EgressRoutesAssociation]
+    Properties:
+      AllocationId: !GetAtt Address.AllocationId
+      SubnetId: !Ref EgressSubnet
+      Tags:
+        - {Key: Name, Value: !Sub '${AWS::StackName}-nat'}
+  BuildSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: !Ref Zone
+      VpcId: !Ref Network
+      MapPublicIpOnLaunch: false
+      CidrBlock: !Sub '${NetworkPrefix}.64/26'
+      Tags:
+        - {Key: Name, Value: !Sub '${AWS::StackName}-no-user-data'}
+  BuildRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Network}
+  BuildRoutesAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref BuildSubnet, RouteTableId: !Ref BuildRoutes}
+  BuildInternet:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref BuildRoutes
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref Nat
+  BuildSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Network
+      GroupDescription: No inbound. HTTPS for synthetic image installation and SSM Run Command only.
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+  Artifacts:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireBuildInputs
+            Status: Enabled
+            ExpirationInDays: 3
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}
+  RequireTLS:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Artifacts
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt Artifacts.Arn, !Sub '${Artifacts.Arn}/*']
+            Condition: {Bool: {'aws:SecureTransport': 'false'}}
+  S3BuildEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Network
+      VpcEndpointType: Gateway
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      RouteTableIds: [!Ref BuildRoutes]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject
+            Resource: '*'
+Outputs:
+  VpcId: {Value: !Ref Network}
+  NetworkPrefix: {Value: !Ref NetworkPrefix}
+  PrivateSubnetId: {Value: !Ref BuildSubnet}
+  BuildSecurityGroupId: {Value: !Ref BuildSecurityGroup}
+  AvailabilityZone: {Value: !Ref Zone}
+  BucketName: {Value: !Ref Artifacts}
+  NatId: {Value: !Ref Nat}
+  EgressRouteTableId: {Value: !Ref EgressRoutes}

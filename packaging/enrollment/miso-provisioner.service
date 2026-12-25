@@ -1,0 +1,42 @@
+[Unit]
+Description=Reconcile one approved Miso workstation
+ConditionPathExists=/etc/miso-provisioner/enabled
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/var/lib/miso-provisioner /var/lib/miso-enrollment/requests /var/lib/miso-enrollment/ready
+AssertPathIsMountPoint=/var/lib/miso-enrollment/requests
+AssertPathIsMountPoint=/var/lib/miso-enrollment/ready
+
+[Service]
+Type=oneshot
+User=misoprovision
+Group=misoprovision
+SupplementaryGroups=misoexchange
+UMask=0077
+WorkingDirectory=/opt/miso-provisioner
+ExecStart=/opt/miso-provisioner/venv/bin/python -E -s -B tools/selfservice.py /var/lib/miso-provisioner --requests /var/lib/miso-enrollment/requests --ready /var/lib/miso-enrollment/ready
+TimeoutStartSec=90min
+# Only the dedicated worker's instance profile is used. Keep ambient keys,
+# shared profiles, credential endpoints and proxy settings out of the worker.
+Environment=AWS_REGION=us-east-2 AWS_EC2_METADATA_V1_DISABLED=true AWS_EC2_METADATA_DISABLED=false
+Environment=AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null BOTO_CONFIG=/dev/null
+UnsetEnvironment=AWS_PROFILE AWS_DEFAULT_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN AWS_CREDENTIAL_FILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME
+UnsetEnvironment=AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE AWS_EC2_METADATA_SERVICE_ENDPOINT AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE
+UnsetEnvironment=HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy AWS_CA_BUNDLE
+ProtectSystem=strict
+ReadWritePaths=/var/lib/miso-provisioner /var/lib/miso-enrollment/ready
+ReadOnlyPaths=/var/lib/miso-enrollment/requests
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=512M

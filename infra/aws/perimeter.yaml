@@ -1,0 +1,321 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Isolated human subnet without internet route. Separate controller and HTTPS proxy security groups with private addressing only.
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+  NetworkPrefix:
+    Type: String
+    AllowedPattern: '10\.[0-9]{1,3}\.[0-9]{1,3}'
+  NatId:
+    Type: String
+    AllowedPattern: 'nat-[0-9a-f]{17}'
+  BucketName:
+    Type: String
+    AllowedPattern: '[a-z0-9-]{3,63}'
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Description: Pinned AL2023 x86 full image, never substitute a developer image.
+  DNSMode:
+    Type: String
+    AllowedValues: [audit, enforce]
+    Default: audit
+    Description: DNS Firewall association covers the entire VPC. Review rule matches and enforce before real enrollment.
+  GuardSHA256:
+    Type: String
+    AllowedPattern: '[a-f0-9]{64}'
+  Bootstrap:
+    Type: String
+    Default: closed
+    AllowedValues: [open, closed]
+Conditions:
+  EnforceDNS: !Equals [!Ref DNSMode, enforce]
+  FetchArtifact: !Equals [!Ref Bootstrap, open]
+Resources:
+  Transit:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VpcId
+      AvailabilityZone: !Ref AvailabilityZone
+      CidrBlock: !Sub '${NetworkPrefix}.32/27'
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: !Sub '${AWS::StackName}-relay'}
+  TransitRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref VpcId}
+  TransitAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref Transit, RouteTableId: !Ref TransitRoutes}
+  TransitInternet:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref TransitRoutes
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatId
+  HumanSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VpcId
+      AvailabilityZone: !Ref AvailabilityZone
+      CidrBlock: !Sub '${NetworkPrefix}.128/26'
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: !Sub '${AWS::StackName}-workstations'}
+  HumanRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref VpcId}
+  HumanAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref HumanSubnet, RouteTableId: !Ref HumanRoutes}
+  RelaySG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref VpcId
+      GroupDescription: Userspace tsnet only. No VPC ingress, AWS and Tailscale use outbound HTTPS.
+      SecurityGroupEgress: [{IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}]
+  GuardSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref VpcId
+      GroupDescription: HTTPS proxy only.
+      SecurityGroupEgress: [{IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}]
+  GuestSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref VpcId
+      GroupDescription: Only relay can reach a guest. Guest can only initiate HTTPS CONNECT via guard.
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 22, ToPort: 22, SourceSecurityGroupId: !Ref RelaySG}
+        - {IpProtocol: tcp, FromPort: 9443, ToPort: 9443, SourceSecurityGroupId: !Ref RelaySG}
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 3128, ToPort: 3128, DestinationSecurityGroupId: !Ref GuardSG}
+  RelaySSH:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref RelaySG, DestinationSecurityGroupId: !Ref GuestSG, IpProtocol: tcp, FromPort: 22, ToPort: 22}
+  RelayTLS:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref RelaySG, DestinationSecurityGroupId: !Ref GuestSG, IpProtocol: tcp, FromPort: 9443, ToPort: 9443}
+  GuardIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref GuardSG, SourceSecurityGroupId: !Ref GuestSG, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  # Resolver rules cover the whole dedicated VPC, because SGs alone cannot filter
+  # AmazonProvidedDNS. Keep build DNS endpoints separate from the CONNECT policy.
+  DNSAllow:
+    Type: AWS::Route53Resolver::FirewallDomainList
+    Properties:
+      Name: !Sub '${AWS::StackName}-dns'
+      Domains:
+        - ingestion.eu.bronto.io
+        - iam.amazonaws.com
+        - tailscale.com
+        - '*.tailscale.com'
+        - '*.tailscale.io'
+        - github.com
+        - '*.github.com'
+        - '*.githubusercontent.com'
+        - ghcr.io
+        - '*.docker.io'
+        - '*.docker.com'
+        - '*.dockerusercontent.com'
+        - '*.r2.cloudflarestorage.com'
+        - '*.golang.org'
+        - go.dev
+        - dl.google.com
+        - storage.googleapis.com
+        - registry.npmjs.org
+        - registry.yarnpkg.com
+        - get.helm.sh
+        - dl.k8s.io
+        - '*.k8s.io'
+        - mcr.microsoft.com
+        - '*.data.mcr.microsoft.com'
+        - '*.cloudflare.docker.com'
+        - '*.s3.dualstack.us-east-2.amazonaws.com'
+        - '*.s3-external-1.amazonaws.com'
+        - '*.api.aws'
+        - pypi.org
+        - files.pythonhosted.org
+        - '*.anthropic.com'
+        - '*.claude.ai'
+        - '*.claude.com'
+        - claude.ai
+        - claude.com
+        - '*.openai.com'
+        - '*.chatgpt.com'
+        - chatgpt.com
+        - '*.us-east-2.amazonaws.com'
+        - '*.ec2.internal'
+        - '*.compute.internal'
+        - '*.amazonlinux.com'
+        - '*.s3.amazonaws.com'
+        - '*.microsoft.com'
+        - '*.vsassets.io'
+        - '*.visualstudio.com'
+        # Exact public package and documentation origins used by the guard.
+        - api.nuget.org
+        - bun.sh
+        - cdn.playwright.dev
+        - crates.io
+        - deno.land
+        - docs.npmjs.com
+        - docs.python.org
+        - docs.rs
+        - downloads.gradle.org
+        - getcomposer.org
+        - globalcdn.nuget.org
+        - golang.org
+        - helm.sh
+        - index.crates.io
+        - index.rubygems.org
+        - jsr.io
+        - kubernetes.io
+        - open-vsx.org
+        - pkg.go.dev
+        - plugins-artifacts.gradle.org
+        - plugins.gradle.org
+        - quay.io
+        - registry.npmjs.com
+        - registry.terraform.io
+        - releases.hashicorp.com
+        - repo.maven.apache.org
+        - repo.packagist.org
+        - repo1.maven.org
+        - rubygems.org
+        - services.gradle.org
+        - sh.rustup.rs
+        - static.crates.io
+        - static.rust-lang.org
+        - www.npmjs.com
+        - nodejs.org
+        - '*.nodejs.org'
+        - '*.in-addr.arpa'
+  DNSOther:
+    Type: AWS::Route53Resolver::FirewallDomainList
+    Properties:
+      Name: !Sub '${AWS::StackName}-all'
+      Domains: ['*']
+  DNSPolicy:
+    Type: AWS::Route53Resolver::FirewallRuleGroup
+    Properties:
+      Name: !Sub '${AWS::StackName}-dns'
+      FirewallRules:
+        - {Action: ALLOW, Priority: 100, FirewallDomainListId: !GetAtt DNSAllow.Id, FirewallDomainRedirectionAction: TRUST_REDIRECTION_DOMAIN}
+        - !If
+          - EnforceDNS
+          - {Action: BLOCK, Priority: 200, FirewallDomainListId: !GetAtt DNSOther.Id, BlockResponse: NXDOMAIN}
+          - {Action: ALERT, Priority: 200, FirewallDomainListId: !GetAtt DNSOther.Id}
+  DNSBinding:
+    Type: AWS::Route53Resolver::FirewallRuleGroupAssociation
+    Properties:
+      Name: !Sub '${AWS::StackName}-dns'
+      Priority: 101
+      FirewallRuleGroupId: !GetAtt DNSPolicy.Id
+      VpcId: !Ref VpcId
+  GuardRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies: !If
+        - FetchArtifact
+        - - PolicyName: FetchProxy
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: s3:GetObject
+                  Resource: !Sub 'arn:aws:s3:::${BucketName}/guard/${GuardSHA256}.tar.gz'
+        - !Ref AWS::NoValue
+  GuardProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref GuardRole]
+  Guard:
+    Type: AWS::EC2::Instance
+    DependsOn: [TransitAssociation, TransitInternet, DNSBinding]
+    Properties:
+      InstanceType: t3.micro
+      ImageId: !Ref ImageId
+      IamInstanceProfile: !Ref GuardProfile
+      MetadataOptions: {HttpTokens: required, HttpPutResponseHopLimit: 1, InstanceMetadataTags: disabled}
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: false
+          PrivateIpAddress: !Sub '${NetworkPrefix}.52'
+          SubnetId: !Ref Transit
+          GroupSet: [!Ref GuardSG]
+          DeleteOnTermination: true
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: {Encrypted: true, DeleteOnTermination: true, VolumeType: gp3, VolumeSize: 16}
+      Tags:
+        - {Key: Name, Value: !Sub '${AWS::StackName}-guard'}
+        - {Key: MisoWorkstation, Value: guard}
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          systemctl mask --now sshd amazon-ssm-agent
+          mkdir -p /opt/miso-guard
+          cd /opt/miso-guard
+          for i in {1..30}; do
+            aws --region us-east-2 s3api get-object --bucket '${BucketName}' --key 'guard/${GuardSHA256}.tar.gz' bundle.tgz >/dev/null && break
+            sleep 5
+          done
+          echo '${GuardSHA256}  bundle.tgz' | sha256sum -c -
+          tar -xzf bundle.tgz guard services.txt
+          chmod 755 guard
+          chmod 644 services.txt
+          rm -f bundle.tgz
+          cat >/etc/systemd/system/miso-guard.service <<'UNIT'
+          [Unit]
+          After=network-online.target
+          Wants=network-online.target
+          [Service]
+          ExecStart=/opt/miso-guard/guard -listen ${NetworkPrefix}.52:3128 -allow /opt/miso-guard/services.txt
+          DynamicUser=true
+          NoNewPrivileges=true
+          ProtectSystem=strict
+          ProtectHome=true
+          PrivateTmp=true
+          PrivateDevices=true
+          CapabilityBoundingSet=
+          RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+          IPAddressDeny=169.254.169.254
+          MemoryMax=512M
+          LimitNOFILE=4096
+          Restart=on-failure
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          systemctl daemon-reload
+          systemctl enable --now miso-guard
+          sleep 2
+          systemctl is-active miso-guard
+          echo 'MISO_GUARD_STARTED ${GuardSHA256}' >/dev/console
+Outputs:
+  SubnetId:
+    Value: !Ref HumanSubnet
+    Export: {Name: !Sub '${AWS::StackName}-Subnet'}
+  SecurityGroupId:
+    Value: !Ref GuestSG
+    Export: {Name: !Sub '${AWS::StackName}-SecurityGroup'}
+  RelaySubnetId:
+    Value: !Ref Transit
+    Export: {Name: !Sub '${AWS::StackName}-RelaySubnet'}
+  RelaySecurityGroupId:
+    Value: !Ref RelaySG
+    Export: {Name: !Sub '${AWS::StackName}-RelaySecurityGroup'}
+  AvailabilityZone:
+    Value: !Ref AvailabilityZone
+    Export: {Name: !Sub '${AWS::StackName}-Zone'}
+  NetworkPrefix:
+    Value: !Ref NetworkPrefix
+    Export: {Name: !Sub '${AWS::StackName}-Prefix'}
+  GuardInstanceId: {Value: !Ref Guard}

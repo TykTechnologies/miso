@@ -1,0 +1,12 @@
+[Unit]
+Description=Check for approved Miso enrollment reservations
+ConditionPathExists=/etc/miso-provisioner/enabled
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=10s
+AccuracySec=1s
+Unit=miso-provisioner.service
+
+[Install]
+WantedBy=timers.target

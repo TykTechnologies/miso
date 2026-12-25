@@ -1,0 +1,9 @@
+.PHONY: check
+check:
+	go vet -tags integration ./...
+	go test -race -tags integration ./...
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...
+	python3 -m unittest discover -s tools
+	python3 -m unittest discover -s infra/aws
+	python3 -m unittest discover -s image/tests
+	python3 image/pipeline.py --check

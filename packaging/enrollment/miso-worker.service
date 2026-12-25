@@ -1,0 +1,27 @@
+[Unit]
+Description=Private Miso enrollment worker
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=misoworker
+Group=misoworker
+EnvironmentFile=/etc/miso-worker.env
+Environment=AWS_REGION=us-east-2 AWS_DEFAULT_REGION=us-east-2 AWS_STS_REGIONAL_ENDPOINTS=regional AWS_EC2_METADATA_V1_DISABLED=true PYTHONPATH=/opt/miso-worker/vendor AWS_METADATA_SERVICE_TIMEOUT=4 AWS_METADATA_SERVICE_NUM_ATTEMPTS=3
+ExecStart=/usr/bin/python3 -B -u /opt/miso-worker/tools/team_worker.py
+Restart=always
+RestartSec=20
+UMask=0077
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/miso-worker
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+MemoryMax=768M
+LimitCORE=0
+[Install]
+WantedBy=multi-user.target

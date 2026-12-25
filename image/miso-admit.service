@@ -1,0 +1,17 @@
+[Unit]
+Description=Enable workstation SSH only after bootstrap secret access is revoked
+After=miso-guest.service network-online.target
+ConditionPathExists=/etc/miso-guest/enrollment.arn
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/miso-enroll admit
+Restart=on-failure
+RestartSec=30
+StandardOutput=journal+console
+UMask=0077
+EnvironmentFile=/etc/miso-guest/proxy.env
+
+[Install]
+WantedBy=multi-user.target

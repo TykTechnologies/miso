@@ -1,0 +1,7 @@
+# Fleet settings. Apply by atomic replacement on the controller.
+hibernation:
+  default_idle_timeout: 30m
+  min_idle_timeout: 15m
+  max_idle_timeout: 4h
+  grace_period: 5m
+  max_hold_duration: 4h

@@ -1,0 +1,29 @@
+[Unit]
+Description=Exchange Miso reservations and receipts
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=misoexchange
+Group=misoexchange
+SupplementaryGroups=misopublic
+EnvironmentFile=/etc/miso-controller/team.env
+Environment=AWS_EC2_METADATA_V1_DISABLED=true AWS_REGION=us-east-2
+ExecStart=/usr/bin/python3 -I -B /opt/miso-controller/team-exchange.py
+Restart=always
+RestartSec=10
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+CapabilityBoundingSet=
+ReadOnlyPaths=/var/lib/miso-enrollment/requests
+ReadWritePaths=/var/lib/miso-enrollment/ready
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+MemoryMax=768M
+LimitCORE=0
+[Install]
+WantedBy=multi-user.target

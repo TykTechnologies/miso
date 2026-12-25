@@ -1,0 +1,8 @@
+#!/bin/sh
+# Invoked by systemd-sleep on both sides of S4. A failed suspend can also
+# invoke post. The daemon checks for a real monotonic clock discontinuity.
+case "$1:$2" in
+    pre:hibernate|post:hibernate)
+        exec /usr/local/bin/miso-guest sleep-hook "$1"
+        ;;
+esac

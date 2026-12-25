@@ -1,0 +1,316 @@
+package client
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// Keep text and agent discovery together. Help must work before enrollment
+// without reading a configuration file, contacting Keychain or opening SSH.
+type commandHelp struct {
+	Path     string            `json:"command"`
+	Syntax   string            `json:"usage"`
+	Summary  string            `json:"summary"`
+	Effects  []string          `json:"effects"`
+	Requires string            `json:"requires"`
+	Output   string            `json:"output"`
+	Flags    map[string]string `json:"flags,omitempty"`
+	Examples []string          `json:"examples"`
+	Notes    string            `json:"notes,omitempty"`
+}
+
+const assigned = "Enrolled Mac connected to company Tailscale."
+const readyVM = "Running workstation on company Tailscale. Use miso open --wait first if asleep."
+const stateOutput = "JSON with power, guest, size and optional policy and resize fields."
+const localPrefs = "Local preferences at ~/.config/miso/" + preferencesFileName + ". No controller connection required."
+
+var commands = []commandHelp{
+	{
+		Path:     "status",
+		Syntax:   "status",
+		Summary:  "Check power and readiness without waking the machine.",
+		Requires: assigned,
+		Effects:  []string{"read"},
+		Output:   stateOutput,
+		Examples: []string{"status"},
+		Notes:    "Check power=running and guest.state=ready before running commands. After a cold boot, check previous work before retrying.",
+	},
+	{
+		Path:     "machine create",
+		Syntax:   "machine create",
+		Summary:  "Request your first standard VM or resume an interrupted enrollment.",
+		Requires: "Company Tailscale, a managed controller profile and available capacity.",
+		Effects:  []string{"enrollment", "local-write", "may-create-billable-vm"},
+		Output:   "Enrollment instructions or assignment status.",
+		Examples: []string{"machine create"},
+		Notes:    "First use can create a billable VM. Keep the CLI running while waiting. Retry on the same Mac. Repeating with an existing assignment checks that VM and leaves its power state unchanged. No AWS login or machine ID is needed.",
+	},
+	{
+		Path:     "open",
+		Syntax:   "open [MODE] [--session NAME]",
+		Summary:  "Wake your VM and wait for SSH, or connect with a shell or editor.",
+		Requires: assigned,
+		Effects:  []string{"may-start-billing", "sync-preferences", "local-write"},
+		Output:   "--wait prints readiness JSON. --for-claude-desktop prints the SSH alias. Other modes are interactive.",
+		Flags: map[string]string{
+			"--wait":               "Agent mode. Wait up to nine minutes for readiness without opening a shell.",
+			"--ssh":                "Open an interactive SSH shell.",
+			"--vscode":             "Open /data/work in local VS Code with Remote SSH.",
+			"--orca":               "Open Orca and print the SSH target to select.",
+			"--claude":             "Open Claude Desktop and print the SSH target to select.",
+			"--for-claude-desktop": "Print just the SSH target after the VM is ready.",
+			"--herdr":              "Run the local Herdr client against this VM.",
+			"--herdr-ssh":          "Run Herdr on the VM. Requires an interactive terminal.",
+			"--session NAME":       "Only with a Herdr mode. Use 1–24 lowercase letters, digits or hyphens, starting with a letter or digit.",
+		},
+		Examples: []string{"open --wait", "open --ssh", "open --herdr-ssh --session build"},
+		Notes:    "Waking starts compute charges. Choose one mode. Default is your configured editor or SSH. Editor modes require the pinned SSH profile in your SSH config. Local hibernation preferences sync before wake.",
+	},
+	{
+		Path:     "ssh",
+		Syntax:   "ssh -- PROGRAM [ARG ...]",
+		Summary:  "Run one command on your VM and return its exit status.",
+		Requires: readyVM,
+		Effects:  []string{"remote-execution"},
+		Output:   "Remote stdout and stderr. SSH connection failures can return 255.",
+		Flags:    map[string]string{"--": "Required separator. Remaining arguments belong to the remote program, including --help."},
+		Examples: []string{"ssh -- pwd", "ssh -- git -C /data/work/project status", "ssh -- go -C /data/work/project test ./..."},
+		Notes:    "Arguments are passed literally. Local files are not copied. Use absolute paths on the VM. This command never wakes the VM. Check results before retrying writes.",
+	},
+	{
+		Path:     "share",
+		Syntax:   "share PORT [--http]",
+		Summary:  "Share a running HTTP app with colleagues over Tailscale until Ctrl+C.",
+		Requires: readyVM + " Requires MagicDNS and an unused Tailscale Serve configuration. HTTPS on 443 is the default.",
+		Effects:  []string{"temporary-network-share", "keeps-awake"},
+		Output:   "Private URL on stdout. Keep this process running.",
+		Flags:    map[string]string{"--http": "Use HTTP on tailnet port 8080 when the company has no HTTPS certificates. Browser traffic uses the encrypted tailnet without browser TLS."},
+		Examples: []string{"share 3000", "share 3000 --http"},
+		Notes:    "PORT is a decimal number from 1 to 65535 on the VM's 127.0.0.1. Colleagues on the same company domain with network access can send requests to the app. Share only safe previews with user approval. Your Mac must stay connected. Ctrl+C stops forwarding. Stop the app separately in its own terminal.",
+	},
+	{
+		Path:     "hold",
+		Syntax:   "hold DURATION",
+		Summary:  "Keep a running VM awake temporarily for work that might appear idle.",
+		Requires: readyVM,
+		Effects:  []string{"extends-running-time"},
+		Output:   stateOutput,
+		Examples: []string{"hold 45m", "hold 2h"},
+		Notes:    "Use whole seconds from 1s through 4h. Company limits may be lower. Check miso config show --effective. This can increase cost.",
+	},
+	{
+		Path:     "machine resize",
+		Syntax:   "machine resize --size SIZE",
+		Summary:  "Request a size change for operator review.",
+		Requires: assigned,
+		Effects:  []string{"submit-resize-request"},
+		Output:   stateOutput,
+		Flags:    map[string]string{"--size SIZE": "Required. Choose standard for everyday use, memory for RAM-heavy builds, or large for more CPU and RAM."},
+		Examples: []string{"machine resize --size memory"},
+		Notes:    "No immediate hardware change. Selecting your current size withdraws your pending request. Check size and requested_size in miso status. Larger machines can cost more.",
+	},
+	{
+		Path:     "machine hibernate",
+		Syntax:   "machine hibernate",
+		Summary:  "Request sleep after work and SSH sessions have stopped.",
+		Requires: assigned,
+		Effects:  []string{"may-hibernate"},
+		Output:   stateOutput,
+		Examples: []string{"machine hibernate", "hibernate"},
+		Notes:    "Stop previews and close sessions first. Recent SSH activity may delay sleep. Poll miso status until power=stopped. Disk charges continue. Resume with miso open --wait.",
+	},
+	{
+		Path:     "hibernate",
+		Syntax:   "hibernate",
+		Summary:  "Short form of miso machine hibernate.",
+		Requires: assigned,
+		Effects:  []string{"may-hibernate"},
+		Output:   stateOutput,
+		Examples: []string{"hibernate"},
+		Notes:    "Stop previews and close sessions first. Recent SSH activity may delay sleep. Poll miso status until power=stopped. Disk charges continue.",
+	},
+	{
+		Path:     "config show",
+		Syntax:   "config show [--effective]",
+		Summary:  "Inspect local preferences or check the controller's active policy.",
+		Requires: localPrefs + " The effective policy requires enrollment and company Tailscale.",
+		Effects:  []string{"read"},
+		Output:   "Local YAML or a message when unset. Effective settings are plain text.",
+		Flags:    map[string]string{"--effective": "Read the applied timeout, grace period, source and company limits without waking the VM."},
+		Examples: []string{"config show", "config show --effective"},
+	},
+	{
+		Path:     "config set",
+		Syntax:   "config set idle-timeout DURATION",
+		Summary:  "Change your local idle timeout.",
+		Requires: localPrefs,
+		Effects:  []string{"local-write"},
+		Output:   "Validation and sync guidance.",
+		Examples: []string{"config set idle-timeout 45m"},
+		Notes:    "Use whole seconds from 15m through 4h. The key hibernation.idle_timeout is also accepted. Run miso config sync to apply within company limits.",
+	},
+	{
+		Path:     "config edit",
+		Syntax:   "config edit",
+		Summary:  "Edit your local editor choice and hibernation schedule.",
+		Requires: localPrefs,
+		Effects:  []string{"interactive", "local-write"},
+		Output:   "Validates the edited YAML before saving.",
+		Examples: []string{"config edit"},
+		Notes:    "Uses VISUAL, EDITOR or /usr/bin/vi. Set editor to ssh, vscode, orca or herdr. Use hibernation: {} to clear personal overrides on the next sync. For automation use miso config set idle-timeout.",
+	},
+	{
+		Path:     "config validate",
+		Syntax:   "config validate",
+		Summary:  "Check local YAML without applying it.",
+		Requires: localPrefs,
+		Effects:  []string{"read"},
+		Output:   "Validation result or a message when no file exists.",
+		Examples: []string{"config validate"},
+		Notes:    "The controller checks company limits during sync.",
+	},
+	{
+		Path:     "config sync",
+		Syntax:   "config sync",
+		Summary:  "Apply local hibernation settings without waking your VM.",
+		Requires: assigned + " Requires a local hibernation section.",
+		Effects:  []string{"change-remote-policy"},
+		Output:   "Effective idle policy in plain text.",
+		Examples: []string{"config sync"},
+		Notes:    "Only hibernation settings are sent. Check the result with miso config show --effective.",
+	},
+	{
+		Path:     "login",
+		Syntax:   "login [--config FILE | --renew | --install-key]",
+		Summary:  "Prepare manual enrollment, check login or renew a device certificate.",
+		Requires: "Mac with Keychain. Imported assignments require a trusted operator. Status requires company Tailscale.",
+		Effects:  []string{"enrollment", "local-write"},
+		Output:   "Enrollment or renewal instructions, or status JSON when enrolled.",
+		Flags:    map[string]string{"--config FILE": "Import the operator-verified assignment file for this Mac.", "--renew": "Prepare certificate renewal for operator activation.", "--install-key": "Operator only. Read a device key from a trusted non-interactive pipe. Never pass secrets in arguments."},
+		Examples: []string{"login", "login --config client.json", "login --renew"},
+		Notes:    "For managed setup use miso machine create. Never send private keys to a person or agent.",
+	},
+	{
+		Path:     "ssh-proxy",
+		Syntax:   "ssh-proxy ALIAS",
+		Summary:  "Internal transport for the generated OpenSSH profile.",
+		Requires: readyVM,
+		Effects:  []string{"internal", "binary-stream"},
+		Output:   "Raw SSH stream. Never parse this as text.",
+		Examples: []string{"ssh -- pwd"},
+		Notes:    "Invoked automatically by OpenSSH with the pinned alias. Agents should use miso ssh instead.",
+	},
+}
+
+func helpTopic(args []string) (path string, machine, ok bool) {
+	if len(args) == 0 {
+		return "", false, true
+	}
+	// Never interpret a remote command's help, arguments or flags locally.
+	if args[0] == "ssh" && len(args) > 1 && args[1] == "--" {
+		return "", false, false
+	}
+	if args[len(args)-1] == "--json" {
+		machine = true
+		args = args[:len(args)-1]
+	}
+	if len(args) == 0 {
+		return "", false, false
+	}
+	switch {
+	case args[0] == "help" || args[0] == "--help" || args[0] == "-h":
+		args = args[1:]
+		if len(args) > 0 && args[0] == "--json" {
+			machine = true
+			args = args[1:]
+		}
+	case args[len(args)-1] == "--help" || args[len(args)-1] == "-h":
+		args = args[:len(args)-1]
+	case !machine && len(args) == 1 && (args[0] == "config" || args[0] == "machine"):
+	default:
+		return "", false, false
+	}
+	if len(args) == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
+		args = nil
+	}
+	path = strings.Join(args, " ")
+	if path == "config set idle-timeout" || path == "config set hibernation.idle_timeout" {
+		path = "config set"
+	}
+	return path, machine, true
+}
+
+func usageError(args []string) error {
+	if len(args) > 0 {
+		for _, n := range []int{2, 1} {
+			if len(args) < n {
+				continue
+			}
+			path := strings.Join(args[:n], " ")
+			for _, cmd := range commands {
+				if cmd.Path == path || strings.HasPrefix(cmd.Path, path+" ") {
+					return fmt.Errorf("invalid arguments. Run miso %s --help", path)
+				}
+			}
+		}
+	}
+	return errors.New("unknown command. Run miso help")
+}
+
+func printHelp(w io.Writer, path string, machine bool) error {
+	var list []commandHelp
+	for _, cmd := range commands {
+		if path == "" || cmd.Path == path || strings.HasPrefix(cmd.Path, path+" ") {
+			list = append(list, cmd)
+		}
+	}
+	if len(list) == 0 {
+		if machine {
+			if err := json.NewEncoder(w).Encode(map[string]any{"schema_version": 1, "error": "unknown help topic", "hint": "miso help --json"}); err != nil {
+				return err
+			}
+		}
+		return errors.New("unknown help topic. Run miso help for available commands")
+	}
+	if machine {
+		return json.NewEncoder(w).Encode(struct {
+			Schema   int           `json:"schema_version"`
+			Name     string        `json:"name"`
+			Commands []commandHelp `json:"commands"`
+		}{1, edition, list})
+	}
+	if len(list) == 1 {
+		c := list[0]
+		fmt.Fprintf(w, "Usage: miso %s\n\n%s\n\nRequires  %s\nOutput    %s\n", c.Syntax, c.Summary, c.Requires, c.Output)
+		if c.Notes != "" {
+			fmt.Fprintln(w, "\n"+c.Notes)
+		}
+		if len(c.Flags) > 0 {
+			fmt.Fprintln(w, "\nOptions")
+			for _, k := range slices.Sorted(maps.Keys(c.Flags)) {
+				fmt.Fprintf(w, "  %-23s %s\n", k, c.Flags[k])
+			}
+		}
+		fmt.Fprintln(w, "\nExamples")
+		for _, example := range c.Examples {
+			fmt.Fprintln(w, "  miso "+example)
+		}
+	} else {
+		fmt.Fprintf(w, "%s — your personal cloud workstation\n\nUsage: miso [command] [options]\n\n", edition)
+		for _, c := range list {
+			if c.Path != "ssh-proxy" {
+				fmt.Fprintf(w, "  %-20s %s\n", c.Path, c.Summary)
+			}
+		}
+		if path == "" {
+			fmt.Fprintln(w, "\nFirst use    miso machine create\nAgent flow   miso status  (read-only)\nIf asleep    miso open --wait  (syncs preferences and starts billing, confirm first)\nWhen ready   miso ssh -- pwd\nInspect      miso help --json")
+		}
+	}
+	fmt.Fprintln(w, "\nUse miso help <command> or miso <command> --help (-h). Append --json for structured help.")
+	return nil
+}

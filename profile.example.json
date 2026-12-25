@@ -1,0 +1,7 @@
+{
+  "account": "123456789012",
+  "domain": "example.org",
+  "pilot_login": "pilot@example.org",
+  "primary": "10.90.40.0/24",
+  "team": "10.90.41.0/24"
+}

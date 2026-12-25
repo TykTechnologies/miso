@@ -1,0 +1,36 @@
+[Unit]
+Description=Miso workstation admissions and safe hibernation
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+RequiresMountsFor=/data
+ConditionPathExists=/etc/miso-guest/config.json
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/bin/miso-guest serve
+Restart=always
+RestartSec=10
+User=root
+Group=dev
+RuntimeDirectory=miso-guest
+RuntimeDirectoryMode=0750
+StateDirectory=miso-guest
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+Environment=HOME=/var/lib/miso-guest
+
+[Install]
+WantedBy=multi-user.target
