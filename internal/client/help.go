@@ -68,9 +68,9 @@ var commands = []commandHelp{
 	{
 		Path:     "open",
 		Syntax:   "open [MODE] [--session NAME]",
-		Summary:  "Wake your VM and wait for SSH, or connect with a shell or editor.",
-		Requires: assigned,
-		Effects:  []string{"may-start-billing", "sync-preferences", "local-write"},
+		Summary:  "Open a shell or editor, waking the VM if needed. Interactive open can also enroll your Mac.",
+		Requires: "Company Tailscale. First enrollment requires an interactive miso open or miso open --ssh. Other modes require an existing assignment.",
+		Effects:  []string{"enrollment", "may-create-billable-vm", "may-start-billing", "sync-preferences", "local-write"},
 		Output:   "--wait prints readiness JSON. --for-claude-desktop prints the SSH alias. Other modes are interactive.",
 		Flags: map[string]string{
 			"--wait":               "Agent mode. Wait up to nine minutes for readiness without opening a shell.",
@@ -83,8 +83,8 @@ var commands = []commandHelp{
 			"--herdr-ssh":          "Run Herdr on the VM. Requires an interactive terminal.",
 			"--session NAME":       "Only with a Herdr mode. Use 1–24 lowercase letters, digits or hyphens, starting with a letter or digit.",
 		},
-		Examples: []string{"open --wait", "open --ssh", "open --herdr-ssh --session build"},
-		Notes:    "Waking starts compute charges. Choose one mode. Default is your configured editor or SSH. Editor modes require the pinned SSH profile in your SSH config. Local hibernation preferences sync before wake.",
+		Examples: []string{"open", "open --wait", "open --ssh", "open --herdr-ssh --session build"},
+		Notes:    "On first use, verify the controller before approving a billable VM. Repeat on this Mac to resume. Scripts must enroll explicitly using machine create. Waking starts compute charges. Choose one mode. Default is your configured editor or SSH. Editor modes require the pinned SSH profile in your SSH config. Local hibernation preferences sync before wake.",
 	},
 	{
 		Path:     "ssh",
@@ -208,7 +208,7 @@ var commands = []commandHelp{
 		Output:   "Enrollment or renewal instructions, or status JSON when enrolled.",
 		Flags:    map[string]string{"--config FILE": "Import the operator-verified assignment file for this Mac.", "--renew": "Prepare certificate renewal for operator activation.", "--install-key": "Operator only. Read a device key from a trusted non-interactive pipe. Never pass secrets in arguments."},
 		Examples: []string{"login", "login --config client.json", "login --renew"},
-		Notes:    "For managed setup use miso machine create. Never send private keys to a person or agent.",
+		Notes:    "For self-service use miso open. Never send private keys to a person or agent.",
 	},
 	{
 		Path:     "ssh-proxy",
@@ -323,7 +323,7 @@ func printHelp(w io.Writer, path string, machine bool) error {
 			}
 		}
 		if path == "" {
-			fmt.Fprintln(w, "\nFirst use    miso machine create\nAgent flow   miso status  (read-only)\nIf asleep    miso open --wait  (syncs preferences and starts billing, confirm first)\nWhen ready   miso ssh -- pwd\nInspect      miso help --json")
+			fmt.Fprintln(w, "\nFirst use    miso open  (interactive enrollment and connection, may start billing)\nAgent flow   miso status  (read-only)\nIf asleep    miso open --wait  (syncs preferences and starts billing, confirm first)\nWhen ready   miso ssh -- pwd\nInspect      miso help --json")
 		}
 	}
 	fmt.Fprintln(w, "\nUse miso help <command> or miso <command> --help (-h). Append --json for structured help.")

@@ -2,6 +2,8 @@
 
 Use [deploy_team.py](../tools/deploy_team.py) from the repository root for a **new deployment**. It creates the team IAM stack, controller and provisioning worker in that order. It never adopts existing stacks, replaces machines or rotates an existing controller. Keep the original private deployment journal for recovery. A deployment made by another tool needs its own inventory and recovery procedure.
 
+For [developer onboarding](organization.md#first-developer-session), test `miso open` on an eligible Mac and confirm that reconnecting uses the same assignment. The controller runs as a separate Linux service. The image includes the guest service and its SSH and sleep hooks. When checking a new image, confirm `systemctl is-active miso-guest.service` inside the VM and check guest readiness with `miso status` on the Mac. The guest needs no Tailscale sign-in.
+
 ## Configure a deployment
 
 The checked-in source uses example identities. Prepare a reviewed site profile outside the repository. Use two distinct /24 networks in 10.0.0.0/8 and an approved address in your domain for the optional single-seat flow. The reference values below are placeholders.

@@ -8,15 +8,16 @@ Miso is an open-source project from [ProbeLabs](https://github.com/probelabs). B
 
 ## Install on macOS
 
-Use a Go toolchain compatible with [go.mod](go.mod). The same command works across organizations using Tailscale discovery. If your team distributes a managed build, follow its instructions instead.
+Connect to your company network in Tailscale. Use [Go 1.27.4 or newer](go.mod) and have your operator’s controller fingerprint ready. The first interactive open can create a billable VM.
 
 ```sh
 go install github.com/probelabs/miso/cmd/miso@latest
+miso open
 ```
 
-Run `miso --help`. If your Go bin directory is missing from PATH, add the directory printed by `go env GOBIN` or, if empty, `$(go env GOPATH)/bin`.
+On a new Mac, [verify the controller](#connect-your-mac) when prompted. Leave the terminal open while Miso provisions your VM and connects. On later visits, use the same `miso open` command to resume and reconnect. The Linux guest service comes with the VM image. Only the controller joins Tailscale on the AWS side.
 
-Run `miso machine discover` on the company tailnet to inspect the controller in JSON. This read-only check creates no VM and leaves enrollment unchanged. Then [connect your Mac](#connect-your-mac).
+If your shell cannot find `miso`, add the directory printed by `go env GOBIN` or, if empty, `$(go env GOPATH)/bin` to PATH. If your team distributes a managed build, use its install command instead.
 
 ## Discover commands
 
@@ -71,15 +72,15 @@ Replace `3000` with your VM app's port in both the check and the share command. 
 
 ## Connect your Mac
 
-Connect to your company tailnet. Get the controller certificate fingerprint from your operator over a trusted channel. Confirm the first-use prompt only if the tailnet, controller and fingerprint match. Creating a workstation can start billing.
+Run `miso open` in a terminal. For an explicit SSH shell use `miso open --ssh`. Both can enroll the Mac on first use.
 
-```sh
-miso machine create
-```
+1. Check your Tailscale login, network and controller against your operator’s instructions. Compare the certificate fingerprint with a copy supplied independently by the operator.
+2. For a tagged controller, type `yes` only if those details match. For an untagged `miso-team`, paste the full SHA-256 fingerprint from the operator. A managed installation already has the pin and asks you to approve the billable VM.
+3. Wait for the shell. Run `hostname` on the VM and `exit` to return to your Mac. Use `miso status` on the Mac to check power without waking the VM.
 
-After enrollment, run `miso open` to connect. Miso remembers the approved controller. Repeat `miso machine create` on the same Mac after an interruption. Keep the executable at the same path when updating because your SSH profile refers to it.
+If interrupted, repeat the command on the same Mac. Keep your keys and the executable path intact. Miso remembers the controller and stops on unexpected identity changes.
 
-[Managed pins and automatic enrollment](docs/organization.md#choose-how-developers-install-miso) are available for organizations that provision devices or run agents. An unexpected identity change requires operator review.
+**Optional commands.** `miso machine discover` inspects the controller without enrolling or saving a pin. `miso machine create` enrolls without opening a shell. Scripts, editor flags and `miso open --wait` need an existing assignment. For unattended provisioning see [managed pins and automatic enrollment](docs/organization.md#choose-how-developers-install-miso).
 
 ### Manual enrollment
 
@@ -115,9 +116,9 @@ Check the active policy with `miso config show --effective`. The CLI stores the 
 ## How it works
 
 - [CLI](internal/client) handles Mac Keychain enrollment, SSH pinning, editor launches and local preferences.
-- [Controller](internal/controller) checks tailnet identity, device certificate and assignment before starting the matching EC2 instance or relaying SSH.
+- [Controller](internal/controller) runs as the separate `miso-controller` service on Linux. It checks tailnet identity, device certificate and assignment before starting the matching EC2 instance or relaying SSH.
 - [Provisioning worker](tools/team_worker.py) checks a live reservation, capacity and the cost allowance before it creates an assignment. The controller has no VM creation role.
-- [Guest](internal/guest) coordinates admission, jobs and the final activity check before sleep. A new session and the decision to sleep use the same lock.
+- [Guest](internal/guest) is installed automatically as `miso-guest` by the [image build](image/build.sh). It coordinates admission, jobs and the final activity check before sleep. A new session and the decision to sleep use the same lock.
 - [AWS infrastructure](infra/aws) includes the private network, HTTPS egress guard, IAM policies, storage and monitoring. See [cost estimates](docs/costs.md).
 - [Image builder](image) prepares a Linux image without private projects or developer credentials.
 

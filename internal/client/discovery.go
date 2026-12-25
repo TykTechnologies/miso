@@ -181,6 +181,10 @@ func (d discovery) confirm(in io.Reader, out io.Writer) error {
 	} else {
 		fmt.Fprint(out, "Untagged controller. Paste the SHA-256 fingerprint supplied independently by your operator to trust it and request a billable VM: ")
 	}
+	return confirmAnswer(in, expected)
+}
+
+func confirmAnswer(in io.Reader, expected string) error {
 	line, err := bufio.NewReader(io.LimitReader(in, 128)).ReadString('\n')
 	if err != nil || strings.TrimSpace(line) != expected {
 		return errors.New("controller trust declined")
@@ -230,6 +234,12 @@ func enrollmentConfig(ctx context.Context, dir, bundled string, op operation) (C
 	if !errors.Is(err, errNoManagedEnrollment) || op.mode == "managed" {
 		if err == nil && op.mode == "tailnet" {
 			return Config{}, errors.New("managed enrollment is configured. Omit --trust=tailnet")
+		}
+		if err == nil && op.action == "open" {
+			fmt.Fprintf(os.Stderr, "Managed controller %s. Request and open a billable VM? [yes/no] ", c.Address)
+			if err := confirmAnswer(os.Stdin, "yes"); err != nil {
+				return Config{}, err
+			}
 		}
 		return c, err
 	}

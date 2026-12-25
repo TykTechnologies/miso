@@ -2,10 +2,11 @@
 
 ## Developer experience
 
-Connect the assigned Mac to the company tailnet. Run `miso machine create` once and `miso open` whenever you want a shell. The VM stays off the tailnet. A new VM boots during provisioning. Checking an existing assignment leaves its power state alone. A new device cannot automatically take over an existing VM.
+Connect your Mac to the company tailnet. Run `miso open` in a terminal. It enrolls a new Mac and connects to the VM. Repeat it to reconnect. The guest service is included in the VM image. The VM stays off the tailnet. A new VM boots during provisioning. Checking an existing assignment leaves its power state alone. A new device cannot automatically take over an existing VM.
 
 | What you see | What to do |
 |---|---|
+| No assignment in a script or editor | Run `miso open` in a terminal first or use [explicit enrollment](organization.md#automatic-approval-for-agents). |
 | Waiting for assignment | Leave the CLI running. After an interruption or 15 minutes without progress, rerun the same command on the same Mac. |
 | No controller or multiple candidates | Confirm the company tailnet and run `miso machine discover`. Ask your operator to check controller visibility, tags and grants. |
 | Controller or certificate changed | Stop and confirm the deployment with your operator. Keep your existing keys and assignment. |
@@ -20,7 +21,7 @@ Connect the assigned Mac to the company tailnet. Run `miso machine create` once 
 
 `miso machine discover` inspects the active tailnet and prints JSON without saving trust or requesting a VM. Discovery uses the existing enrollment listener on TCP 8443. There is no extra service to deploy.
 
-For a new assignment, a bundled controller identity or a managed enrollment file takes precedence. Fix invalid managed configuration at its source. Otherwise `miso machine create` asks you to verify the controller before enrolling. Compare the certificate fingerprint against the value supplied by your operator over a trusted channel. A hostname alone cannot establish identity.
+For a new assignment, a bundled controller identity or a managed enrollment file takes precedence. Fix invalid managed configuration at its source. Otherwise interactive `miso open` and `miso open --ssh` ask you to verify the controller before enrolling. Use `miso machine create` to enroll separately, including before scripted opens or editor launches. Compare the certificate fingerprint against the value supplied by your operator over a trusted channel. A hostname alone cannot establish identity.
 
 Existing assignments retain their pinned controller. Discovery never silently replaces a changed certificate. If your organization runs unattended agents, see [automatic approval](organization.md#automatic-approval-for-agents).
 

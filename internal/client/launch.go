@@ -173,6 +173,12 @@ func (op operation) needsIDEProfile() bool {
 	return op.action == "open" && op.mode != "--wait" && op.mode != "--ssh" && op.mode != "--herdr-ssh"
 }
 
+// Only a terminal session may turn an open into first enrollment. Scripts,
+// SSH reconnects and modes that print machine-readable output cannot provision.
+func (op operation) interactiveOpen(terminal bool) bool {
+	return op.action == "open" && op.mode == "--ssh" && terminal
+}
+
 func Launch(ctx context.Context, args []string, publicEnrollment string) error {
 	if path, machine, ok := helpTopic(args); ok {
 		return printHelp(os.Stdout, path, machine)
@@ -184,6 +190,8 @@ func Launch(ctx context.Context, args []string, publicEnrollment string) error {
 	if op.action == "discover" {
 		return showDiscovery(ctx, os.Stdout)
 	}
+	firstOpen := op.interactiveOpen(term.IsTerminal(int(os.Stdin.Fd())) &&
+		term.IsTerminal(int(os.Stdout.Fd())) && term.IsTerminal(int(os.Stderr.Fd())))
 	var local preferencesFile
 	if op.action == "open" || (op.action == "config" && op.mode != "effective") {
 		path, err := preferencesPath()
@@ -215,22 +223,34 @@ func Launch(ctx context.Context, args []string, publicEnrollment string) error {
 		return importAssignment(ctx, dir, op.args[0])
 	}
 	c, dir, err := loadConfig()
-	if errors.Is(err, os.ErrNotExist) && (op.action == "login" && op.mode == "" || op.action == "create") {
+	if errors.Is(err, os.ErrNotExist) && (op.action == "login" && op.mode == "" || op.action == "create" || op.action == "open") {
 		home, e := clientDir()
 		if e != nil {
 			return e
 		}
 		if unassigned(home) != nil {
-			return err
+			return err // Existing assignment with a missing key. Never re-enroll.
+		}
+		if op.action == "login" {
+			message, e := prepareRequest(ctx, home)
+			if e == nil {
+				fmt.Println(message)
+			}
+			return e
+		}
+		if op.action == "open" && !firstOpen {
+			return errors.New("no assignment. Run miso open in a terminal or enroll explicitly with miso machine create")
+		}
+		raw, e := requestAssignment(ctx, home, publicEnrollment, op)
+		if e != nil {
+			return e
 		}
 		if op.action == "create" {
-			return createMachine(ctx, home, publicEnrollment, op)
+			return finishAssignment(ctx, home, raw)
 		}
-		message, e := prepareRequest(ctx, home)
-		if e == nil {
-			fmt.Println(message)
-		}
-		return e
+		// Continue directly into the normal open path, including profile checks.
+		dir = home
+		c, err = activateRequest(ctx, dir, raw, verifyRenewal)
 	}
 	if err != nil {
 		return err

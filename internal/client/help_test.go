@@ -27,6 +27,9 @@ func TestHelpDiscovery(t *testing.T) {
 		if index < 0 || !strings.HasPrefix(c.Syntax, c.Path) || c.Requires == "" || c.Output == "" || c.Summary == "" || len(c.Examples) == 0 || len(c.Effects) == 0 {
 			t.Fatalf("missing or duplicated command information for %q", c.Path)
 		}
+		if c.Path == "open" && (!slices.Contains(c.Effects, "may-create-billable-vm") || !strings.Contains(c.Requires, "interactive")) {
+			t.Fatal("missing first-open consent information")
+		}
 		want = slices.Delete(want, index, index+1)
 		for _, e := range c.Examples {
 			if _, err := parse(strings.Fields(e)); err != nil {

@@ -1,6 +1,6 @@
 # Set up Miso for your organization
 
-The operator deploys the service once. Developers install a Mac CLI, connect to the company tailnet and request a workstation. Each developer owns one private Linux VM. The controller authenticates devices and relays SSH. A separate worker provisions VMs. Only the controller joins Tailscale.
+The operator deploys the service once. Developers install a Mac CLI, connect to the company tailnet and request a workstation. Each developer owns one private Linux VM. The controller authenticates devices and relays SSH. A separate worker provisions VMs. Only the controller joins Tailscale in AWS. The [controller installer](../packaging/controller/install.sh) starts the standalone `miso-controller` service. The [image build](../image/build.sh) installs `miso-guest` automatically. Developers install just `miso` on the Mac.
 
 ## Plan the deployment
 
@@ -146,19 +146,14 @@ GOPRIVATE=github.com/your-org go install github.com/your-org/workstations/cmd/mi
 
 Connect to the company tailnet on the Mac and run your team's install command. Put the Go binary directory on PATH. Check `command -v miso` and `miso --help`. First enrollment can create a billable VM.
 
-When prompted by `miso machine create`, check the tailnet, your login and controller. Compare the fingerprint with the operator’s trusted copy. Type `yes` for a matching tagged controller. For an untagged `miso-team`, paste the full digest from your operator. Decline if anything differs.
+In an interactive terminal run the following command.
 
 ```sh
-miso machine create
-```
-
-Once assigned, check the power state and open the remote shell.
-
-```sh
-miso status
 miso open
 ```
 
+Discovery runs automatically when no assignment or managed pin exists. Check the tailnet, your login and controller. Compare the fingerprint with the operator’s trusted copy. Type `yes` for a matching tagged controller. For an untagged `miso-team`, paste the full digest from your operator. Decline if anything differs. With a managed pin, approve the billable VM when prompted. Wait for the connection.
+
 Run `hostname` in the remote shell and `exit` to return. Try [sharing a port](../README.md#share-a-vm-port-with-teammates) using a sample app. Close the preview and idle sessions. Verify hibernation and resume, then check a second user's isolation and [certificate renewal](rotation.md) before wider rollout.
 
-If interrupted, repeat `miso machine create` on the same Mac. For discovery, access or assignment errors, see [troubleshooting](enrollment.md#developer-experience).
+If interrupted, repeat `miso open` on the same Mac. For a separate provisioning step use `miso machine create`. Check power with `miso status` from the Mac. Scripts and `miso open --wait` cannot create an assignment implicitly. For discovery, access or assignment errors, see [troubleshooting](enrollment.md#developer-experience).

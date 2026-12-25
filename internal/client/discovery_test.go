@@ -202,3 +202,48 @@ func TestDiscoveryCLI(t *testing.T) {
 		t.Fatal("malformed managed config fell through", err)
 	}
 }
+
+func TestInteractiveFirstOpen(t *testing.T) {
+	for _, args := range []string{"open", "open --ssh", "open --wait", "open --for-claude-desktop", "open --herdr-ssh", "open --orca", "open --vscode", "open --herdr", "open --claude", "status", "machine create", "ssh -- true", "ssh-proxy assigned", "config show", "share 8080", "hibernate"} {
+		op, err := parse(strings.Fields(args))
+		if err != nil {
+			t.Fatal(args, err)
+		}
+		expected := args == "open" || args == "open --ssh"
+		if op.interactiveOpen(true) != expected || op.interactiveOpen(false) {
+			t.Errorf("unexpected enrollment eligibility: %s", args)
+		}
+	}
+}
+
+func TestManagedOpenConsent(t *testing.T) {
+	_, cert := testCert(t, x509.ExtKeyUsageServerAuth, time.Now().Add(time.Hour))
+	pin := fmt.Sprintf(`{"address":"100.64.0.1:443","server_ca_pem":%q}`, cert)
+	for _, answer := range []string{"no\n", "yes", "\n", "y\n", "yes\n"} {
+		t.Run(fmt.Sprintf("%q", answer), func(t *testing.T) {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			if _, err = w.WriteString(answer); err != nil {
+				t.Fatal(err)
+			}
+			w.Close()
+			old := os.Stdin
+			os.Stdin = r
+			defer func() { os.Stdin = old }()
+			dir := t.TempDir()
+			c, err := enrollmentConfig(t.Context(), dir, pin, operation{action: "open", mode: "--ssh"})
+			if (err == nil) != (answer == "yes\n") || (err == nil && c.ServerCA != cert) {
+				t.Fatal("unexpected managed open consent", err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatal("unexpected write before enrollment")
+			}
+			if _, err := enrollmentConfig(t.Context(), dir, pin, operation{action: "create", mode: "managed"}); err != nil {
+				t.Fatal("explicit managed create must stay unattended", err)
+			}
+		})
+	}
+}

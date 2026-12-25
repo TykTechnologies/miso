@@ -82,32 +82,27 @@ func parseEnrollment(raw []byte) (Config, error) {
 	return c, nil
 }
 
-func createMachine(ctx context.Context, dir, publicEnrollment string, op operation) error {
+func requestAssignment(ctx context.Context, dir, publicEnrollment string, op operation) ([]byte, error) {
 	c, err := enrollmentConfig(ctx, dir, publicEnrollment, op)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err = prepareRequest(ctx, dir); err != nil {
-		return err
+		return nil, err
 	}
 	pub, key, err := requestKey(ctx, dir, filepath.Join(dir, "public.json"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c.ClientCert = pub.Certificate
 	conf, err := c.TLS(key)
 	clear(key)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	conf.SessionTicketsDisabled = true
-	fmt.Fprintln(os.Stderr, "Requesting your workstation over company Tailscale. Run miso machine create again to resume.")
-	raw, err := New(c, conf).enroll(ctx, pub)
-	if err != nil {
-		return err
-	}
-	// Keep the ordinary, separate status check on 443 before persisting anything.
-	return finishAssignment(ctx, dir, raw)
+	fmt.Fprintln(os.Stderr, "Requesting your workstation over company Tailscale. Repeat this command on the same Mac to resume.")
+	return New(c, conf).enroll(ctx, pub)
 }
 
 // Each poll authenticates with a fresh TLS handshake and the same Keychain
@@ -164,7 +159,7 @@ func (c *Client) enroll(ctx context.Context, pub publicRequest) ([]byte, error) 
 			}
 			select {
 			case <-stalled.C:
-				return nil, errors.New("no enrollment progress for 15 minutes. Retry miso machine create on this Mac")
+				return nil, errors.New("no enrollment progress for 15 minutes. Repeat this command on the same Mac")
 			case <-ctx.Done():
 				return nil, fmt.Errorf("waiting for workstation assignment: %w", ctx.Err())
 			case <-time.After(delay):
@@ -173,7 +168,7 @@ func (c *Client) enroll(ctx context.Context, pub publicRequest) ([]byte, error) 
 		case http.StatusConflict:
 			return nil, errors.New("workstation assignment conflict. Contact the operator to verify your device")
 		case http.StatusTooManyRequests:
-			return nil, errors.New("workstation enrollment capacity reached. Retry miso machine create later")
+			return nil, errors.New("workstation enrollment capacity reached. Repeat this command later")
 		default:
 			return nil, statusError(resp.StatusCode)
 		}
