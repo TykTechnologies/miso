@@ -2,6 +2,15 @@
 
 Make changes in a branch and keep the client, controller and worker compatible with already enrolled devices. A developer should be able to upgrade without changing their identity or waking a sleeping VM.
 
+## Where to make a change
+
+| If you are working on… | Start with |
+| --- | --- |
+| Commands, help, local preferences or SSH | [Client](internal/client) and [workstation guide](docs/workstation.md) |
+| Device identity, assignments or SSH relay | [Controller](internal/controller) and [enrollment](docs/enrollment.md) |
+| Idle checks, jobs or workstation tools | [Guest](internal/guest) and [image build](image) |
+| Team capacity and AWS deployment | [Worker](tools/team_worker.py), [templates](infra/aws) and [deployment guide](docs/team-operations.md) |
+
 ## Run locally
 
 Use macOS for the full client suite, a Go toolchain matching [go.mod](go.mod) and Python 3.12 or newer. A Linux host can build the controller and guest. Tests for macOS Keychain and editor integration require macOS.
@@ -13,7 +22,7 @@ python -m pip install boto3 cryptography PyYAML
 make check
 ```
 
-The default checks use synthetic identities and cloud resources. They compile Linux binaries and assemble the image input locally. Dependency downloads may need a network connection. No AWS credentials, live VM, Tailscale registration or model-provider account are needed. Use a disposable directory for outputs.
+Run from the repository root. [make check](Makefile) runs Go vet and race tests, cross-compiles the Linux targets, runs the Python test suites and assembles the image inputs. Cloud tests use simulated resources. The [opt-in Keychain test](docs/enrollment.md#validation) is separate. Dependency downloads may need a network connection. No AWS credentials, live VM, Tailscale registration or model-provider account are needed. Use a disposable directory for outputs.
 
 ## Pull requests
 

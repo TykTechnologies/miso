@@ -1,15 +1,15 @@
 # Claude Code with a private workstation
 
-Choose where the editor, code and agent should live. You do not need a Claude account for workstation access. You sign in to Claude Code on the machine where the agent runs.
+Sign in to Claude Code only where the agent runs. Miso itself needs no Claude account. Both options use the same assigned workstation and [Mac client](../README.md#install-on-macos).
 
 | Goal | Agent and Claude login | Working files | What continues when the laptop sleeps |
 | --- | --- | --- | --- |
-| Keep working after closing the laptop | Linux, inside tmux | VM checkout | The agent and its remote tools until they need input |
-| Keep the Mac editor and offload builds | Mac | Mac checkout and an explicit copy on the VM | Only separately detached or supervised VM jobs |
+| [Keep working after closing the laptop](#a-run-the-entire-agent-on-linux) | Linux, inside tmux | VM checkout | The agent and its remote tools until they need input |
+| [Keep the Mac editor and offload builds](#b-keep-claude-on-the-mac-and-offload-builds) | Mac | Mac checkout and an explicit copy on the VM | Only separately detached or supervised VM jobs |
 
 On the Mac, connect to your company tailnet and run `miso status`. If you have no assignment yet, follow [first login](../README.md#connect-your-mac).
 
-SSH commands can wake your assigned VM and start compute billing. For agents that should only use a running VM, set `miso config set ssh.auto_wake never` and wake explicitly with `miso open --wait`. See [SSH settings](../README.md#ssh-and-automatic-wake).
+SSH commands can wake your assigned VM and start compute billing. For agents that should only use a running VM, set `miso config set ssh.auto_wake never` and wake explicitly with `miso open --wait`. See [SSH settings](workstation.md#ssh-and-automatic-wake).
 
 ## A. Run the entire agent on Linux
 
@@ -19,7 +19,7 @@ SSH commands can wake your assigned VM and start compute billing. For agents tha
 miso ssh
 ```
 
-**VM** — use an existing project you are authorized to work on. This example uses an example Go checkout under `/data/work/project`. Substitute your project path and test packages. Give each concurrent writer its own Git worktree and tmux session.
+**VM** — use an existing project you are authorized to work on. Substitute your Go checkout for `/data/work/project` and adapt the test packages. Give each concurrent writer its own Git worktree and tmux session.
 
 ```sh
 cd /data/work/project
@@ -40,7 +40,7 @@ claude auth status
 
 Expect Linux, user `dev` and your VM checkout. Only if you need to sign in, run `claude auth login --claudeai --email YOUR_WORK_EMAIL` on Linux with your work email. Open the fresh link on the Mac in your work browser. Confirm the account and return the code to that same terminal. Never put it in a chat, script or shell command. The CLI stores its login on the VM. Use the Mac route if that is unsuitable.
 
-Apply the model settings below on Linux. Start Claude Code in this session and try this prompt.
+Apply the [model settings](#model-settings) on Linux. Start Claude Code in this session and try this prompt.
 
 > Check the branch first. Run only `go test -count=1 ./...` here. Show the result and leave the files unchanged.
 
@@ -50,7 +50,7 @@ When finished, exit Claude and close each finished tmux shell with `exit`. Check
 
 ## B. Keep Claude on the Mac and offload builds
 
-No VM Claude login is needed. Your Mac editor and Claude file tools stay local. The example explicitly wakes the VM before checking the checkout. Skip `miso open --wait` if the VM is already ready. For a single authorized command, `miso ssh -- PROGRAM` can wake it directly.
+Start in the project on your Mac. You need an existing clone of the same project on the VM. No VM Claude login is needed. Your Mac editor and Claude file tools stay local. The example explicitly wakes the VM before checking the checkout. Skip `miso open --wait` if the VM is already ready. For a single authorized command, `miso ssh -- PROGRAM` can wake it directly.
 
 ```sh
 miso open --wait
@@ -61,7 +61,7 @@ miso ssh -- git -C "$repo" rev-parse HEAD
 miso ssh -- git -C "$repo" status --short
 ```
 
-If both checkouts are clean and the revisions match, apply the model settings below on the Mac and give the local agent the exact remote command.
+If both checkouts are clean and the revisions match, apply the [model settings](#model-settings) on the Mac and give the local agent the exact remote command.
 
 > Run only `miso ssh -- go -C /data/work/project test -count=1 ./...`. Report the exit status and failing package. If SSH fails, stop. Do not run the tests locally.
 
@@ -114,7 +114,7 @@ If the original local diff is unchanged, check the staged patch on Linux and con
 
 Keep test output and ignored files you need outside the disposable tree. Git can delete ignored files when removing a worktree.
 
-For long jobs, use a remote tmux session or [the supervised runner](../README.md#daily-work). A foreground SSH command can end on disconnect. Hibernation pauses computation until the next wake.
+For long jobs, use a remote tmux session or [the supervised runner](workstation.md#daily-work). A foreground SSH command can end on disconnect. Hibernation pauses computation until the next wake.
 
 ## Model settings
 

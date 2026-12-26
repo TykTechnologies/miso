@@ -1,8 +1,10 @@
 # Tailscale identity and workstation ownership
 
+[Install and connect](../README.md#install-on-macos) · [Troubleshooting](#developer-experience) · [Controller trust](#controller-trust) · [Access checks](#how-access-works)
+
 ## Developer experience
 
-Connect your Mac to the company tailnet. Run `miso machine create` once, then `miso ssh` whenever you want to connect. [SSH can resume your machine](../README.md#ssh-and-automatic-wake) by default, including on editor reconnects. The optional `ssh miso` shortcut uses the same setting. The guest service is included in the VM image. The VM stays off the tailnet. A new VM boots during provisioning. Checking an existing assignment leaves its power state alone. A new device cannot automatically take over an existing VM.
+Connect your Mac to the company tailnet. Run `miso machine create` once, then `miso ssh` whenever you want to connect. [SSH can resume your machine](workstation.md#ssh-and-automatic-wake) by default, including on editor reconnects. The optional `ssh miso` shortcut uses the same setting. The guest service is included in the VM image. The VM stays off the tailnet. A new VM boots during provisioning. Checking an existing assignment leaves its power state alone. A new device cannot automatically take over an existing VM.
 
 | What you see | What to do |
 |---|---|
@@ -11,12 +13,12 @@ Connect your Mac to the company tailnet. Run `miso machine create` once, then `m
 | No controller or multiple candidates | Confirm the company tailnet and run `miso machine discover`. Ask your operator to check controller visibility, tags and grants. |
 | Controller or certificate changed | Stop and confirm the deployment with your operator. Keep your existing keys and assignment. |
 | Unattended enrollment denied | Check the approved stable tailnet ID and controller tag. Never copy a discovered ID into an automatic trust policy without independent verification. |
-| Self-service unavailable | Follow your operator’s [managed setup](organization.md#prepare-the-public-enrollment-file) or [manual enrollment](../README.md#manual-enrollment) instructions. |
+| Self-service unavailable | Follow your operator’s [managed setup](managed-install.md) or [manual enrollment](workstation.md#manual-enrollment) instructions. |
 | Assignment conflict | Keep your existing keys. Verify a device change or replacement with the operator. |
 | Capacity reached | No new machine was allocated. Ask the operator about capacity before retrying. |
 | Access denied | Verify the corporate Tailscale account, device validity and access grant. |
-| `ssh miso` cannot resolve the name | Use `miso ssh` directly. See the [optional shortcut](../README.md#ssh-and-automatic-wake). |
-| A launcher reports conflicting SSH settings | Verify the assigned host using [editor setup](../README.md#editor-setup). |
+| `ssh miso` cannot resolve the name | Use `miso ssh` directly. See the [optional shortcut](workstation.md#ssh-and-automatic-wake). |
+| A launcher reports conflicting SSH settings | Verify the assigned host using [editor setup](workstation.md#editor-setup). |
 | A sleeping machine resumes unexpectedly | Check editor reconnects. To require an explicit open, run `miso config set ssh.auto_wake never`. |
 | Device certificate nearing expiry | Follow [renewal](rotation.md). |
 
@@ -34,13 +36,19 @@ The [controller](../cmd/miso-controller/main.go) checks its stable tailnet ID an
 
 1. The Mac creates its own device and SSH keys. Each enrollment poll opens a fresh TLS 1.3 connection to port 8443. The TLS transcript proves possession of the device key. Session resumption and keepalive are disabled there. The only request fields are the device certificate and public SSH key.
 2. The controller checks the application grant, reserves one operator-defined slot for that identity and refreshes authorization on each authenticated poll. Concurrent retries return the same reservation. A different device, duplicate key or existing assignment cannot be silently substituted.
-3. A [separate worker](provisioner.md) checks the cost limit, inventory and authorization heartbeat, launches an approved guest, closes bootstrap access and publishes the verified public assignment. A poll older than 90 seconds cannot authorize a new launch. Recovery of an existing launch continues so bootstrap access can be closed.
+3. A [separate worker](../tools/team_worker.py) checks the cost limit, inventory and authorization heartbeat, launches an approved guest, closes bootstrap access and publishes the verified public assignment. A poll older than 90 seconds cannot authorize a new launch. Recovery of an existing launch continues so bootstrap access can be closed.
 4. The controller checks the receipt, guest certificate and EC2 identity before admission. The client checks the controller pin and verifies its assignment through the normal authenticated status route on port 443 before saving it.
 5. Ordinary access requires a registered device certificate and current Tailscale identity. Dynamic assignments also require the app grant on every request and at active SSH rechecks. SSH verifies both the host and developer key. The developer cannot supply a destination VM, IP, disk or instance ID.
 
+<a name="shipping-the-public-pin-with-a-private-cli"></a>
+
 ## Deployment
 
-For a new AWS team, use the [organization setup guide](organization.md). The team launcher generates the pool and uses S3 for the exchange. The shared-filesystem instructions below apply to an existing manually managed controller.
+For a new AWS team, use the [organization setup guide](organization.md). The team launcher generates the pool and uses S3 for the exchange. For a preconfigured client see [managed installation](managed-install.md). For team telemetry see [optional telemetry](team-operations.md#optional-telemetry).
+
+### Existing controllers with a shared filesystem
+
+The following instructions apply only to a manually managed controller with a POSIX exchange.
 
 Self-service is off when the controller's `Enrollment` field is absent. Keep the existing fixed assignments. Use the same deployment-specific domain, network, account and pool across the controller and provisioning worker. The values below are examples.
 
@@ -61,33 +69,3 @@ MISO_TEST_KEYCHAIN=1 MISO_TEST_WORKER_PYTHON="$(command -v python3)" \
 ```
 
 Before broad rollout, verify two real users and devices, grant loss on an open tunnel, renewal, individual offboarding, isolation, budget enforcement and recovery on the reviewed deployment.
-
-### Shipping the public pin with a private CLI
-
-An operator who distributes an authenticated CLI binary can bind it to one controller at build time. Use the same two-field public enrollment JSON as the managed file, verified independently. Never bundle client or server private keys. The supplied value is visible in build metadata. A bound binary always uses its embedded identity for first enrollment and rejects malformed data. Existing local assignments retain their own pins.
-
-```sh
-pin=$(base64 < enrollment.json | tr -d '\n')
-test -n "$pin" || exit 1
-go build -mod=readonly -trimpath -buildvcs=false \
-  -ldflags "-X github.com/probelabs/miso/internal/client.enrollmentBootstrap=$pin" \
-  -o miso ./cmd/miso
-```
-
-For a single `go install` command, keep a small command in a private module. Pin this module as a dependency. Embed only the verified two-field JSON in the private command and call [cli.Main](../cli/main.go). The import path ends in `/miso` so the command installs as `miso`.
-
-```go
-package main
-
-import (
-    _ "embed"
-    "github.com/probelabs/miso/cli"
-)
-
-//go:embed controller-public.json
-var enrollment string
-
-func main() { cli.Main(enrollment) }
-```
-
-Use one source of bundled identity per build. A command with both an embedded document and a linker override rejects first enrollment. Keep the install path stable when upgrading. Distribute the updated version before controller rotation and follow the separate procedure for enrolled devices.
