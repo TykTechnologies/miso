@@ -16,6 +16,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb/dirhash"
 )
 
@@ -73,18 +74,33 @@ func Init(ctx context.Context, root string, p Profile) error {
 		}
 	}()
 	ref := modulePath + "@" + info.Main.Version
-	cmd := exec.CommandContext(ctx, "go", "mod", "download", "-json", ref)
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
-	raw, err := cmd.Output()
+	// An older Go launcher may have switched toolchains during go install.
+	// Reading the existing cache must also work offline with that launcher.
+	runGo := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "go", args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+		raw, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("cannot access %s in the Go module cache. Check Go and GOPROXY: %v", ref, err)
+		}
+		return strings.TrimSpace(string(raw)), nil
+	}
+	cache, err := runGo("env", "GOMODCACHE")
 	if err != nil {
-		return fmt.Errorf("cannot load %s from the Go module cache. Check Go and GOPROXY: %w", ref, err)
+		return err
 	}
-	var mod struct{ Path, Version, Sum, Dir string }
-	if json.Unmarshal(raw, &mod) != nil || mod.Path != modulePath || mod.Version != info.Main.Version || mod.Sum != info.Main.Sum || !filepath.IsAbs(mod.Dir) {
-		return errors.New("Go module does not match this Miso installation")
+	version, err := module.EscapeVersion(info.Main.Version)
+	if err != nil || !filepath.IsAbs(cache) {
+		return errors.New("invalid Go module version or cache path")
 	}
-	if err := stage(root, mod.Dir, ref, mod.Sum, p); err != nil {
+	src := filepath.Join(cache, modulePath+"@"+version)
+	if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
+		if _, err = runGo("mod", "download", ref); err != nil {
+			return err
+		}
+	}
+	if err := stage(root, src, ref, info.Main.Sum, p); err != nil {
 		return err
 	}
 	finished = true
