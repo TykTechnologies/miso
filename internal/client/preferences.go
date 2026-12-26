@@ -18,7 +18,11 @@ import (
 
 // Separate from enrollment. Only the hibernation subtree is sent to the
 // controller. A missing subtree leaves the stored policy untouched.
+type sshPreferences struct {
+	AutoWake string `yaml:"auto_wake"`
+}
 type preferencesFile struct {
+	SSH         *sshPreferences     `yaml:"ssh,omitempty"`
 	Editor      string              `yaml:"editor,omitempty"`
 	Hibernation *policy.Preferences `yaml:"hibernation,omitempty"`
 }
@@ -90,8 +94,15 @@ func parsePreferences(raw []byte) (preferencesFile, error) {
 	if err := d.Decode(&p); err != nil {
 		return p, fmt.Errorf("invalid config.yaml: %w", err)
 	}
-	if d.Decode(new(yaml.Node)) != io.EOF || (p.Editor == "" && p.Hibernation == nil) {
-		return p, errors.New("expected one config.yaml document containing editor or hibernation")
+	if d.Decode(new(yaml.Node)) != io.EOF || (p.Editor == "" && p.Hibernation == nil && p.SSH == nil) {
+		return p, errors.New("expected one config.yaml document containing ssh, editor or hibernation")
+	}
+	if p.SSH != nil {
+		switch p.SSH.AutoWake {
+		case "always", "ask", "never":
+		default:
+			return p, errors.New("ssh.auto_wake must be always, ask or never")
+		}
 	}
 	switch p.Editor {
 	case "", "ssh", "orca", "vscode", "herdr":
@@ -121,11 +132,11 @@ func localConfig(ctx context.Context, path string, op operation) error {
 		if err := updatePreferences(ctx, path, raw, op); err != nil {
 			return err
 		}
-		fmt.Println("Local preferences checked. Use miso config sync or miso open to apply hibernation settings.")
+		fmt.Println("SSH preferences apply on the next connection. Use miso config sync or miso open to apply hibernation settings.")
 		return nil
 	}
 	if raw == nil {
-		fmt.Println("No local preferences. Existing controller settings are unchanged.")
+		fmt.Println("No local preferences. SSH auto-wake defaults to always. Existing controller settings are unchanged.")
 		return nil
 	}
 	if _, err := parsePreferences(raw); err != nil {
@@ -139,12 +150,15 @@ func localConfig(ctx context.Context, path string, op operation) error {
 	return nil
 }
 
-// Preserve comments and schedule fields when updating a single duration.
-func setTimeout(raw []byte, value string) ([]byte, error) {
-	if raw == nil {
-		raw = []byte("hibernation: {}\n")
+// Preserve comments and schedules when updating one preference.
+func setPreference(raw []byte, key, value string) ([]byte, error) {
+	fields := []string{"hibernation", "idle_timeout"}
+	if key == "ssh.auto_wake" {
+		fields = []string{"ssh", "auto_wake"}
 	}
-	if _, err := parsePreferences(raw); err != nil {
+	if raw == nil {
+		raw = []byte("{}\n")
+	} else if _, err := parsePreferences(raw); err != nil {
 		return nil, err
 	}
 	var doc yaml.Node
@@ -152,7 +166,10 @@ func setTimeout(raw []byte, value string) ([]byte, error) {
 		return nil, err
 	}
 	n := doc.Content[0]
-	for _, field := range []string{"hibernation", "idle_timeout"} {
+	if len(n.Content) == 0 {
+		n.Style = 0
+	}
+	for _, field := range fields {
 		i := 0
 		for i < len(n.Content) && n.Content[i].Value != field {
 			i += 2
@@ -170,7 +187,7 @@ func updatePreferences(ctx context.Context, path string, original []byte, op ope
 	data := original
 	if op.mode == "set" {
 		var err error
-		data, err = setTimeout(original, op.args[0])
+		data, err = setPreference(original, op.args[0], op.args[1])
 		if err != nil {
 			return err
 		}

@@ -41,21 +41,36 @@ var commands = []commandHelp{
 		Notes:    "Check power=running and guest.state=ready before running commands. After a cold boot, check previous work before retrying.",
 	},
 	{
+		Path:     "machine discover",
+		Syntax:   "machine discover",
+		Summary:  "Inspect a visible controller without enrolling, writing a pin or waking a VM.",
+		Requires: "Tailscale and a reachable Miso enrollment listener on port 8443.",
+		Effects:  []string{"read"},
+		Output:   "JSON with the active identity, tailnet, controller, tag status and certificate SHA-256.",
+		Examples: []string{"machine discover"},
+		Notes:    "Shows the active tailnet candidate, which may differ from your assignment. Discovery does not authorize trust. Verify the fingerprint and stable tailnet ID with your operator.",
+	},
+	{
 		Path:     "machine create",
-		Syntax:   "machine create",
+		Syntax:   "machine create [--trust=managed | --trust=tailnet --tailnet=ID]",
 		Summary:  "Request your first standard VM or resume an interrupted enrollment.",
-		Requires: "Company Tailscale, a managed controller profile and available capacity.",
+		Requires: "Company Tailscale and capacity. Uses managed pins first, otherwise prompts on first discovery.",
+		Flags: map[string]string{
+			"--trust=managed": "Require an installed or bundled controller pin. Never discover.",
+			"--trust=tailnet": "First use without a prompt. Requires a single tag:miso-controller peer and --tailnet=ID.",
+			"--tailnet":       "Stable ID approved independently by the operator. Never infer this from discovery output.",
+		},
 		Effects:  []string{"enrollment", "local-write", "may-create-billable-vm"},
 		Output:   "Enrollment instructions or assignment status.",
-		Examples: []string{"machine create"},
-		Notes:    "First use can create a billable VM. Keep the CLI running while waiting. Retry on the same Mac. Repeating with an existing assignment checks that VM and leaves its power state unchanged. No AWS login or machine ID is needed.",
+		Examples: []string{"machine create", "machine create --trust=managed", "machine create --trust=tailnet --tailnet=EXAMPLE_ID"},
+		Notes:    "First use can create a billable VM. Connect with miso ssh. Interactive setup offers an optional ssh miso shortcut and leaves existing SSH configs untouched. Keep the CLI running while waiting. Retry on the same Mac. Repeating with an existing assignment checks that VM and leaves its power state unchanged. No AWS login or machine ID is needed.",
 	},
 	{
 		Path:     "open",
 		Syntax:   "open [MODE] [--session NAME]",
-		Summary:  "Wake your VM and wait for SSH, or connect with a shell or editor.",
-		Requires: assigned,
-		Effects:  []string{"may-start-billing", "sync-preferences", "local-write"},
+		Summary:  "Open a shell or editor, waking the VM if needed. Interactive open can also enroll your Mac.",
+		Requires: "Company Tailscale. First enrollment requires an interactive miso open or miso open --ssh. Other modes require an existing assignment.",
+		Effects:  []string{"enrollment", "may-create-billable-vm", "may-start-billing", "sync-preferences", "local-write"},
 		Output:   "--wait prints readiness JSON. --for-claude-desktop prints the SSH alias. Other modes are interactive.",
 		Flags: map[string]string{
 			"--wait":               "Agent mode. Wait up to nine minutes for readiness without opening a shell.",
@@ -68,19 +83,19 @@ var commands = []commandHelp{
 			"--herdr-ssh":          "Run Herdr on the VM. Requires an interactive terminal.",
 			"--session NAME":       "Only with a Herdr mode. Use 1–24 lowercase letters, digits or hyphens, starting with a letter or digit.",
 		},
-		Examples: []string{"open --wait", "open --ssh", "open --herdr-ssh --session build"},
-		Notes:    "Waking starts compute charges. Choose one mode. Default is your configured editor or SSH. Editor modes require the pinned SSH profile in your SSH config. Local hibernation preferences sync before wake.",
+		Examples: []string{"open", "open --wait", "open --ssh", "open --herdr-ssh --session build"},
+		Notes:    "On first use, verify the controller before approving a billable VM. Repeat on this Mac to resume. Scripts must enroll explicitly using machine create. Waking starts compute charges. Choose one mode. Default is your configured editor or SSH. Editor modes require the pinned SSH profile in your SSH config. Local hibernation preferences sync before wake.",
 	},
 	{
 		Path:     "ssh",
-		Syntax:   "ssh -- PROGRAM [ARG ...]",
-		Summary:  "Run one command on your VM and return its exit status.",
-		Requires: readyVM,
-		Effects:  []string{"remote-execution"},
-		Output:   "Remote stdout and stderr. SSH connection failures can return 255.",
-		Flags:    map[string]string{"--": "Required separator. Remaining arguments belong to the remote program, including --help."},
-		Examples: []string{"ssh -- pwd", "ssh -- git -C /data/work/project status", "ssh -- go -C /data/work/project test ./..."},
-		Notes:    "Arguments are passed literally. Local files are not copied. Use absolute paths on the VM. This command never wakes the VM. Check results before retrying writes.",
+		Syntax:   "ssh [-- PROGRAM [ARG ...]]",
+		Summary:  "Connect to your assigned VM or run a remote command. SSH wakes a sleeping VM by default.",
+		Requires: assigned,
+		Effects:  []string{"remote-execution", "may-start-billing", "local-write"},
+		Output:   "Interactive shell or remote stdout and stderr. Connection failures can return 255.",
+		Flags:    map[string]string{"--": "Separate a remote program and its arguments from Miso options."},
+		Examples: []string{"ssh", "ssh -- pwd", "ssh -- git -C /data/work/project status", "ssh -- go -C /data/work/project test ./..."},
+		Notes:    "No SSH alias required. ssh.auto_wake is always by default, including IDE reconnects. Set ask to require a foreground prompt or never to require an explicit open. SSH cannot create a VM. Arguments are passed literally. Check results before retrying writes.",
 	},
 	{
 		Path:     "share",
@@ -146,13 +161,13 @@ var commands = []commandHelp{
 	},
 	{
 		Path:     "config set",
-		Syntax:   "config set idle-timeout DURATION",
-		Summary:  "Change your local idle timeout.",
+		Syntax:   "config set idle-timeout DURATION | config set ssh.auto_wake always|ask|never",
+		Summary:  "Change your local idle timeout or SSH wake policy.",
 		Requires: localPrefs,
 		Effects:  []string{"local-write"},
 		Output:   "Validation and sync guidance.",
-		Examples: []string{"config set idle-timeout 45m"},
-		Notes:    "Use whole seconds from 15m through 4h. The key hibernation.idle_timeout is also accepted. Run miso config sync to apply within company limits.",
+		Examples: []string{"config set idle-timeout 45m", "config set ssh.auto_wake ask", "config set ssh.auto_wake never", "config set ssh.auto_wake always"},
+		Notes:    "SSH wake applies immediately on this Mac. Default always includes background reconnects. Ask requires a terminal. Never leaves stopped VMs asleep. For idle timeouts use whole seconds from 15m through 4h. The key hibernation.idle_timeout is also accepted. Run miso config sync to apply within company limits.",
 	},
 	{
 		Path:     "config edit",
@@ -193,14 +208,14 @@ var commands = []commandHelp{
 		Output:   "Enrollment or renewal instructions, or status JSON when enrolled.",
 		Flags:    map[string]string{"--config FILE": "Import the operator-verified assignment file for this Mac.", "--renew": "Prepare certificate renewal for operator activation.", "--install-key": "Operator only. Read a device key from a trusted non-interactive pipe. Never pass secrets in arguments."},
 		Examples: []string{"login", "login --config client.json", "login --renew"},
-		Notes:    "For managed setup use miso machine create. Never send private keys to a person or agent.",
+		Notes:    "On an enrolled Mac, login prepares the optional ssh miso profile. If the host name is free, put Include ~/.miso/ssh-config first in ~/.ssh/config. For self-service use miso machine create. Never send private keys to a person or agent.",
 	},
 	{
 		Path:     "ssh-proxy",
 		Syntax:   "ssh-proxy ALIAS",
 		Summary:  "Internal transport for the generated OpenSSH profile.",
-		Requires: readyVM,
-		Effects:  []string{"internal", "binary-stream"},
+		Requires: assigned,
+		Effects:  []string{"internal", "binary-stream", "may-start-billing"},
 		Output:   "Raw SSH stream. Never parse this as text.",
 		Examples: []string{"ssh -- pwd"},
 		Notes:    "Invoked automatically by OpenSSH with the pinned alias. Agents should use miso ssh instead.",
@@ -239,7 +254,7 @@ func helpTopic(args []string) (path string, machine, ok bool) {
 		args = nil
 	}
 	path = strings.Join(args, " ")
-	if path == "config set idle-timeout" || path == "config set hibernation.idle_timeout" {
+	if path == "config set idle-timeout" || path == "config set hibernation.idle_timeout" || path == "config set ssh.auto_wake" {
 		path = "config set"
 	}
 	return path, machine, true
@@ -308,7 +323,7 @@ func printHelp(w io.Writer, path string, machine bool) error {
 			}
 		}
 		if path == "" {
-			fmt.Fprintln(w, "\nFirst use    miso machine create\nAgent flow   miso status  (read-only)\nIf asleep    miso open --wait  (syncs preferences and starts billing, confirm first)\nWhen ready   miso ssh -- pwd\nInspect      miso help --json")
+			fmt.Fprintln(w, "\nFirst use    miso machine create  (provisioning can start billing)\nConnect      miso ssh  (wakes by default)\nAgent flow   miso status  (read-only)\nIf asleep    miso open --wait  (syncs preferences and starts billing, confirm first)\nWhen ready   miso ssh -- pwd\nInspect      miso help --json")
 		}
 	}
 	fmt.Fprintln(w, "\nUse miso help <command> or miso <command> --help (-h). Append --json for structured help.")

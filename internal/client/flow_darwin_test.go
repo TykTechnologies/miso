@@ -40,15 +40,6 @@ func TestTwoCommandEnrollment(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := prepareRequest(ctx, mac); err != nil {
-		t.Fatal(err)
-	}
-	pub, key, err := requestKey(ctx, mac, filepath.Join(mac, "public.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer clear(key)
-	defer cleanupOnboardingKey(t, pub.Certificate)
 	server, ca := testCert(t, x509.ExtKeyUsageServerAuth, time.Now().Add(time.Hour))
 	cloud := new(offlineCloud)
 	cfg := controller.Config{Tailnet: "tailnet-id", ControllerIP: "10.90.40.36", Enrollment: &controller.EnrollmentConfig{Pool: []controller.PoolSlot{{Slot: "pilot02", Generation: "g1", IP: "10.90.40.133"}}}}
@@ -75,6 +66,25 @@ func TestTwoCommandEnrollment(t *testing.T) {
 	}
 	register := start(signup, nil)
 	control := start(backend, backend.VerifyDevice)
+	network := taggedFixture(t)
+	network.target = register
+	op, err := parse([]string{"machine", "create", "--trust=tailnet", "--tailnet=org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	discovered, err := discoveredEnrollment(ctx, mac, network, op)
+	if err != nil || discovered.Address != addr || discovered.ServerCA != ca {
+		t.Fatal("controller discovery failed", err)
+	}
+	if _, err := prepareRequest(ctx, mac); err != nil {
+		t.Fatal(err)
+	}
+	pub, key, err := requestKey(ctx, mac, filepath.Join(mac, "public.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(key)
+	defer cleanupOnboardingKey(t, pub.Certificate)
 	connect := func(c Config, k ed25519.PrivateKey) *Client {
 		conf, e := c.TLS(k)
 		if e != nil {
@@ -93,7 +103,8 @@ func TestTwoCommandEnrollment(t *testing.T) {
 		}
 		return cli
 	}
-	cli := connect(Config{Address: addr, ClientCert: pub.Certificate, ServerCA: ca}, key)
+	discovered.ClientCert = pub.Certificate
+	cli := connect(discovered, key)
 	if err := cli.verifyStatus(ctx); err == nil {
 		t.Fatal("unregistered device reached control API")
 	}
