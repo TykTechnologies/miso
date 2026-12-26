@@ -124,7 +124,7 @@ func TestPersonalScheduleWhileMacOffline(t *testing.T) {
 			if err != nil || r.Guest.Reason != want || r.Guest.Nonce != "" {
 				t.Fatal(i, r, err)
 			}
-			b, err := otlpBatch(m.Slot, m.Size, 250, r, nil, time.Now())
+			b, err := otlpBatch(m.Slot, m.Size, 250, 500, r, nil, time.Now())
 			if err != nil || !strings.Contains(string(b), "idle_timeout_seconds") || strings.Contains(string(b), "Etc/UTC") || strings.Contains(string(b), "working_hours") {
 				t.Fatal(string(b), err)
 			}

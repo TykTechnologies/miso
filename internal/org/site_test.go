@@ -22,6 +22,18 @@ func namedFleet() Profile {
 	return p
 }
 
+func TestPreparedProfilesOptIn(t *testing.T) {
+	p := sample
+	src := "PRECREATE_PROFILES = False"
+	for _, enabled := range []bool{false, true} {
+		p.PrecreateProfiles = enabled
+		got, err := p.renderSite("tools/team_templates.py", src)
+		if err != nil || (got == "PRECREATE_PROFILES = True") != enabled {
+			t.Fatal(got, err)
+		}
+	}
+}
+
 func TestFleetSettings(t *testing.T) {
 	p := namedFleet()
 	if err := p.validate(); err != nil {

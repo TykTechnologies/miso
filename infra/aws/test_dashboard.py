@@ -18,9 +18,10 @@ class Dashboard(unittest.TestCase):
 
     def test_costs(self):
         s = self.seats[0]
-        self.assertEqual(s.storage, 24)
-        self.assertAlmostEqual(s.hourly * 220 + s.storage, 100.032)
-        self.assertEqual(d.parse_seat(f"test:{s.instance}:memory:500").storage, 39)
+        self.assertEqual(s.storage, 40)
+        self.assertAlmostEqual(s.hourly * 220 + s.storage, 116.032)
+        self.assertEqual(d.parse_seat(f"test:{s.instance}:memory:500").storage, 55)
+        self.assertEqual(d.parse_seat(f"test:{s.instance}:memory:125:300").storage, 24)
         self.assertEqual(d.parse_seat(f"test:{s.instance}:large").hourly, 2 * s.hourly)
         for invalid in [
             f"user@example.org:{s.instance}:standard",

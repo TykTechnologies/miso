@@ -170,7 +170,7 @@ func TestRetryAfterShortClockCorrection(t *testing.T) {
 	if err != nil || same.RequestedAt != r.RequestedAt {
 		t.Fatal("retry lost timestamp", err)
 	}
-	raw, err := otlpBatch(m.Slot, m.Size, 250, result{RequestedSize: same.RequestedSize, RequestedAt: same.RequestedAt}, nil, now)
+	raw, err := otlpBatch(m.Slot, m.Size, 250, 500, result{RequestedSize: same.RequestedSize, RequestedAt: same.RequestedAt}, nil, now)
 	if err != nil || decodeBatch(t, raw)[0]["resize_age_minutes"] != 0.0 {
 		t.Fatal("negative or missing age")
 	}

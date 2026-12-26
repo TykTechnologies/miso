@@ -186,14 +186,14 @@ class Exchange:
             print("Team receipt published", slot, flush=True)
 
     def provision(self):
-        # Always retry a pending journal, including grant closure after expiry.
-        # selfservice checks the original heartbeat before each new launch.
+        # Poll every active stack before new launches, even after lease expiry.
+        # Only a new launch requires a live heartbeat.
         try:
             selfservice.run(self.state, self.requests, self.ready, limits=LIMITS)
         except Exception as exc:  # noqa: BLE001 - retain the journal, never print its contents
             report("provision", exc)
-            # selfservice reports new launch failures. A recovery pass can
-            # fail outside its report_failure context, e.g. during a timeout.
+            # Per-slot journals report failures in selfservice. Recovery of
+            # the original single-slot journal still needs this fallback.
             pending = self.state / "pending" / "seat.json"
             if pending.exists():
                 slot = enroll.read_object(pending)["Slot"]

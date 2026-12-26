@@ -18,7 +18,7 @@ As the operator, install the same Go CLI as your developers. Run `miso org init`
 
 The [reference architecture](../README.md#how-it-works) uses one AWS account and one availability zone in `us-east-2`. There is one Tailscale node in AWS, the controller. A separate worker creates VMs on demand. The [guest service](../internal/guest) comes with the image.
 
-- **Capacity.** Up to 20 standard Linux workstations, each with 8 vCPUs, 32 GiB RAM and 300 GiB of encrypted storage across two volumes. Check EC2 quotas for 160 guest vCPUs plus infrastructure and build hosts. Review the [cost model](costs.md) and set independent billing alerts.
+- **Capacity.** Up to 20 standard Linux workstations, each with 8 vCPUs, 32 GiB RAM and one encrypted 500 GiB gp3 root volume. Check EC2 quotas for 160 guest vCPUs and 10,000 GiB of gp3 plus infrastructure and build hosts. Review the [cost model](costs.md) and set independent billing alerts.
 - **Access.** Arrange short-lived AWS operator credentials for CloudFormation, IAM, EC2, networking, S3, Secrets Manager, SSM and deployment checks. Have an operator available to close temporary grants if a session fails. You need Tailscale policy and registration access, a verified stable tailnet ID and an eligible user with an untagged Mac.
 - **Network.** Choose two distinct unused `/24` networks inside `10.0.0.0/8`. Check for overlaps with other routes. Shared workstations use `team`. Review the [allowed outbound destinations](../infra/aws/guard/services.txt) for the repositories, package registries and tools you need.
 
@@ -63,6 +63,7 @@ For a new installation, use the five fields in the example profile. Operators re
 | `account_label` | AWS account display name in the workstation template description. |
 | `primary_host`, `pilot_host` | DNS names for the two single-seat controllers. |
 | `original_instance`, `isolated_instance` | Retained EC2 instance IDs to include in the worker’s capacity and cost checks. |
+| `precreate_profiles` | Optional for new teams. Prepare guest IAM roles and instance profiles during setup to shorten the launch path. [Review the trade-offs](team-operations.md#first-boot-and-existing-machines) first. Defaults to `false`. |
 | `bronto_eu` | Set to `true` only for a reviewed Bronto EU deployment. The ingestion key stays in AWS. |
 
 Keep this profile private. Run `miso org build` to prepare packages and `miso org status` for read-only CloudFormation checks. Profiles with a non-default namespace or retained machines cannot run the new-foundation plan or deploy commands. These settings do not migrate a fleet, change an assignment or grant access.

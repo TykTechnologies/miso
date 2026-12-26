@@ -139,7 +139,7 @@ def submit(slot):
     return assumed["Credentials"]
 
 
-def create(name, template, params, ident, material, *, checkpoint=None, urls=None):
+def create(name, template, params, ident, material, *, checkpoint=None, urls=None, defer_wait=False):
     slot, gen = ident["MisoSlot"], ident["MisoGeneration"]
     for value in [slot, gen]:
         require(re.fullmatch("[a-z0-9][a-z0-9-]{0,23}", value), "invalid label")
@@ -177,6 +177,9 @@ def create(name, template, params, ident, material, *, checkpoint=None, urls=Non
     )
     if checkpoint:
         checkpoint("secret", secret["ARN"])
+    if enroll.TEAM and templates.PRECREATE_PROFILES:
+        templates.bind_profile(connect("iam", credentials=creds), slot, ident["MisoOwner"], secret["ARN"])
+        checkpoint("bound", slot)
     params["EnrollmentSecretArn"] = secret["ARN"]
     if template == "workstation":
         opts["StackPolicyBody"] = (AWS / "immutable.json").read_text()
@@ -192,7 +195,7 @@ def create(name, template, params, ident, material, *, checkpoint=None, urls=Non
     )
     if checkpoint:
         checkpoint("stack", created["StackId"])
-    if template == "controller":
+    if template == "controller" or (enroll.TEAM and defer_wait):
         # Bind interrupted enrollment cleanup to this creation, never a namesake.
         return created["StackId"]
     print("Creating", name, flush=True)
@@ -201,7 +204,7 @@ def create(name, template, params, ident, material, *, checkpoint=None, urls=Non
     return current
 
 
-def close(current, *, urls=None, **keys):
+def close(current, *, urls=None, defer_wait=False, **keys):
     require(current["EnableTerminationProtection"], "not protected")
     require(
         {"Key": "Project", "Value": PROJECT} in current["Tags"], "not a pilot stack"
@@ -244,16 +247,19 @@ def close(current, *, urls=None, **keys):
             for k in [p["ParameterKey"] for p in params]
         ],
     )
+    if enroll.TEAM and defer_wait:
+        return
     wait(current["StackId"], "UPDATE")
     print("Closed", sorted(changed), flush=True)
 
 
+def console_has(instance, marker):
+    return marker in ec2.get_console_output(InstanceId=instance, Latest=True).get("Output", "")
+
+
 def check_console(instance, marker):
     for _ in range(80):
-        data = ec2.get_console_output(InstanceId=instance, Latest=True).get(
-            "Output", ""
-        )
-        if marker in data:
+        if console_has(instance, marker):
             print(instance, marker, flush=True)
             return
         time.sleep(8)
@@ -304,7 +310,7 @@ def check_generation(seat):
             st["StackName"] == f"{PROJECT}-{seat['Slot']}-g1"
             and st["RoleARN"] == templates.exec_role_arn(seat["Slot"])
             and params["RootThroughput"] == "125"
-            and not params["RestoreSnapshot"]
+            and not params.get("RestoreSnapshot")
             and host["InstanceType"] == "m6a.2xlarge"
             and host["ImageId"] == params["ImageId"]
             and host["SecurityGroups"]
@@ -331,18 +337,31 @@ def controller_image(image):
     )
 
 
+def verify_guest_image(info):
+    # A previously tested dual-disk AMI expects an attachment that never
+    # appears on a single-volume stack. Reject it before writing a secret.
+    labels = {t["Key"]: t["Value"] for t in info["Tags"]}
+    disks = info.get("BlockDeviceMappings", [])
+    require(
+        info["Public"] is False and info["State"] == "available"
+        and labels.get("MisoWorkstation") == "image"
+        and labels.get("MisoImageState") == "tested"
+        and labels.get("MisoDiskLayout") == "root-500-v1"
+        and len(disks) == 1
+        and info.get("RootDeviceName") == disks[0].get("DeviceName") == "/dev/xvda"
+        and disks[0].get("Ebs", {}).get("Encrypted") is True
+        and disks[0]["Ebs"].get("VolumeSize") == 500
+        and disks[0]["Ebs"].get("VolumeType") == "gp3"
+        and disks[0]["Ebs"].get("SnapshotId"),
+        "expected a tested private single-disk AMI",
+    )
+
+
 def deploy_guest(
-    directory, seat, image, throughput, *, checkpoint=None, max_seats=5, urls=None
+    directory, seat, image, throughput, *, checkpoint=None, max_seats=5, urls=None, defer_wait=False
 ):
     (info,) = ec2.describe_images(Owners=["self"], ImageIds=[image])["Images"]
-    labels = {t["Key"]: t["Value"] for t in info["Tags"]}
-    require(
-        not info["Public"]
-        and info["State"] == "available"
-        and labels["MisoWorkstation"] == "image"
-        and labels["MisoImageState"] == "tested",
-        "unverified AMI",
-    )
+    verify_guest_image(info)
     occupied = [
         i
         for page in ec2.get_paginator("describe_instances").paginate(
@@ -395,7 +414,7 @@ def deploy_guest(
         "RootThroughput": str(throughput),
         "Enrollment": "open",
     }
-    create(
+    return create(
         f"{PROJECT}-{slot}-{gen}",
         "workstation",
         params,
@@ -403,6 +422,7 @@ def deploy_guest(
         json.loads((directory / "guest.json").read_bytes()),
         checkpoint=checkpoint,
         urls=urls,
+        defer_wait=defer_wait,
     )
 
 
@@ -668,23 +688,32 @@ def verify_guest(seat):
     verify_protection(host)
     require(host["HibernationOptions"]["Configured"], "hibernation off")
     root = host["RootDeviceName"]
-    data = out["DataVolumeId"]
+    data = out.get("DataVolumeId")
     devices = {i["DeviceName"]: i["Ebs"] for i in host["BlockDeviceMappings"]}
-    require(
-        set(devices) == {root, "/dev/sdf"}
-        and root != "/dev/sdf"
-        and devices["/dev/sdf"]["VolumeId"] == data
-        and not devices["/dev/sdf"]["DeleteOnTermination"],
-        "unexpected data attachment",
-    )
-    expected = {devices[root]["VolumeId"]: 128, data: 172}
+    require(len(devices) == len(host["BlockDeviceMappings"]), "duplicate device")
+    if data is None:
+        require(set(devices) == {root} and devices[root]["DeleteOnTermination"] is False,
+                "root must be the only disk and survive termination")
+        expected = {devices[root]["VolumeId"]: 500}
+    else:
+        require(set(devices) == {root, "/dev/sdf"} and root != "/dev/sdf"
+                and devices["/dev/sdf"]["VolumeId"] == data
+                and devices["/dev/sdf"]["DeleteOnTermination"] is False,
+                "unexpected data attachment")
+        expected = {devices[root]["VolumeId"]: 128, data: 172}
     volumes = ec2.describe_volumes(VolumeIds=list(expected))["Volumes"]
     require(
-        len(expected) == len(volumes) == 2
+        len(expected) == len(volumes) == len(devices)
         and {d["VolumeId"] for d in volumes} == expected.keys(),
         "incomplete disk inventory",
     )
-    if isolated() or enroll.TEAM:
+    if data is None:
+        (disk,) = volumes
+        require(disk["VolumeType"] == "gp3" and disk["Iops"] == 3000
+                and disk["Throughput"] == int(params["RootThroughput"])
+                and disk["Attachments"][0].get("DeleteOnTermination") is False,
+                "unexpected root disk configuration")
+    elif isolated() or enroll.TEAM:
         verify_disk_budget(host, 125, volumes)
     for disk in volumes:
         (link,) = disk["Attachments"]
@@ -845,6 +874,7 @@ def launch_controller(
                     "x-bronto-collection": "pilot",
                 },
                 "root_throughput_mib_s": {"miso01": 125},
+                "storage_gib": {"miso01": 500},
             }
             body["otlp_json"] = enroll.encode(json.dumps(telemetry).encode())
         arns = "none"

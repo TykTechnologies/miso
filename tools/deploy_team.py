@@ -320,15 +320,8 @@ def preflight(spec):
         )
     pilot.controller_image(spec["base_image"])
     (image,) = pilot.ec2.describe_images(Owners=["self"], ImageIds=[spec["guest_image"]])["Images"]
-    tags = {t["Key"]: t["Value"] for t in image["Tags"]}
-    require(
-        image["ImageId"] == spec["guest_image"]
-        and image["State"] == "available"
-        and not image["Public"]
-        and tags["MisoWorkstation"] == "image"
-        and tags["MisoImageState"] == "tested",
-        "unapproved guest image",
-    )
+    require(image["ImageId"] == spec["guest_image"], "unexpected guest AMI")
+    pilot.verify_guest_image(image)
 
 
 def publish(bucket, objects, prefix):

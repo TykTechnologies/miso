@@ -7,6 +7,10 @@ test "$(cat /data/.miso-owner)" = benchmark/validation-only
 test -d /data/work
 test -d /data/cache
 mountpoint -q /data
+test "$(stat -c %d /data/work)" = "$(stat -c %d /)"
+test "$(stat -c %d /data/docker)" = "$(stat -c %d /)"
+# A larger EBS mapping alone does not prove cloud-init expanded the filesystem.
+test "$(df -B1 --output=size / | tail -1)" -ge $((490 * 1024 * 1024 * 1024))
 test "$(findmnt -n -o FSTYPE /data)" = xfs
 for opt in nodev nosuid; do
     findmnt -n -o OPTIONS /data | tr ',' '\n' | grep -Fx "$opt"

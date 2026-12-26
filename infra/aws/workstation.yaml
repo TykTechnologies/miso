@@ -38,18 +38,12 @@ Parameters:
     AllowedValues: [open, closed]
     Default: closed
     Description: Set open on initial enrollment only. Immediately close after verified node registration, before allowing human access.
-  RestoreSnapshot:
-    Type: String
-    Default: ''
-    AllowedPattern: '(|snap-[a-f0-9]{17})'
-    Description: Platform recovery only. Require verified same-owner data volume snapshot.
 Mappings:
   Profiles:
     standard: {Type: m6a.2xlarge}
     memory: {Type: r7i.2xlarge}
     large: {Type: m6a.4xlarge}
 Conditions:
-  Recovery: !Not [!Equals [!Ref RestoreSnapshot, '']]
   Enrolling: !Equals [!Ref Enrollment, open]
 Resources:
   GuestRole:
@@ -88,23 +82,6 @@ Resources:
     Type: AWS::IAM::InstanceProfile
     Properties:
       Roles: [!Ref GuestRole]
-  Data:
-    Type: AWS::EC2::Volume
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      AvailabilityZone: !ImportValue
-        Fn::Sub: '${PerimeterStack}-Zone'
-      Encrypted: true
-      Size: 172
-      VolumeType: gp3
-      SnapshotId: !If [Recovery, !Ref RestoreSnapshot, !Ref AWS::NoValue]
-      Tags:
-        - {Key: Name, Value: !Sub '${Slot}-${Generation}-data'}
-        - {Key: MisoWorkstation, Value: durable-data}
-        - {Key: MisoSlot, Value: !Ref Slot}
-        - {Key: MisoGeneration, Value: !Ref Generation}
-        - {Key: MisoOwner, Value: !Ref Owner}
   Node:
     Type: AWS::EC2::Instance
     DeletionPolicy: Retain
@@ -138,9 +115,9 @@ Resources:
         - DeviceName: /dev/xvda
           Ebs:
             Encrypted: true
-            DeleteOnTermination: true
+            DeleteOnTermination: false
             VolumeType: gp3
-            VolumeSize: 128
+            VolumeSize: 500
             Throughput: !Ref RootThroughput
       PropagateTagsToVolumeOnCreation: true
       Tags:
@@ -155,9 +132,8 @@ Resources:
             #!/bin/bash
             set -euo pipefail
             [[ '${AWS::AccountId}' == 123456789012 && '${AWS::Region}' == us-east-2 ]] || exit 1
-            export MISO_SLOT='${Slot}' MISO_GENERATION='${Generation}' MISO_REGION='${AWS::Region}' MISO_DATA_VOLUME_ID='${Data}'
-            export MISO_OWNER='${Owner}' MISO_RESTORE=false
-            if [[ -n '${RestoreSnapshot}' ]]; then export MISO_RESTORE=true; fi
+            export MISO_SLOT='${Slot}' MISO_GENERATION='${Generation}' MISO_REGION='${AWS::Region}'
+            export MISO_OWNER='${Owner}'
             export MISO_ENROLLMENT_ARN='${EnrollmentSecretArn}'
             [[ "$MISO_ENROLLMENT_ARN" == arn:aws:secretsmanager:us-east-2:123456789012:secret:miso-workstations/${Slot}/${Generation}/bootstrap-* ]] || exit 1
             export MISO_PRIVATE_IP='${Prefix}.${HostOctet}' MISO_CONTROLLER_IP='${Prefix}.36'
@@ -165,11 +141,6 @@ Resources:
             exec /usr/local/sbin/miso-first-boot
           - Prefix: !ImportValue
               Fn::Sub: '${PerimeterStack}-Prefix'
-  DataAttachment:
-    Type: AWS::EC2::VolumeAttachment
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties: {Device: /dev/sdf, InstanceId: !Ref Node, VolumeId: !Ref Data}
   SelfStop:
     Type: AWS::IAM::Policy
     Properties:
@@ -191,6 +162,5 @@ Resources:
                 aws:ResourceTag/MisoOwner: !Ref Owner
 Outputs:
   InstanceId: {Value: !Ref Node}
-  DataVolumeId: {Value: !Ref Data}
   GuestRoleArn: {Value: !GetAtt GuestRole.Arn}
   GuestName: {Value: !Sub '${Slot}-${Generation}'}

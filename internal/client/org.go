@@ -154,6 +154,7 @@ func readProfile(path string) (org.Profile, error) {
 		"account": &p.Account, "domain": &p.Domain, "pilot_login": &p.Operator, "primary": &p.Primary, "team": &p.Team,
 		"account_label": &p.AccountLabel, "namespace": &p.Namespace, "primary_host": &p.PrimaryHost, "pilot_host": &p.PilotHost,
 		"original_instance": &p.OriginalInstance, "isolated_instance": &p.IsolatedInstance, "bronto_eu": &p.BrontoEU,
+		"precreate_profiles": &p.PrecreateProfiles,
 	}); err != nil {
 		return p, errors.New("expected an organization profile with account, domain, pilot_login, primary and team")
 	}

@@ -2,7 +2,7 @@
 
 **A private Linux development machine that wakes up when you SSH in.** Miso gives each developer a persistent EC2 workstation over Tailscale. Run builds, Docker containers and coding agents on Linux while keeping your editor on your Mac. When the machine sits idle, it hibernates.
 
-Your terminals, editor and agents all use the same VM. The standard image includes Git, Go, Node.js, Python, Docker and tmux. You bring your own repository and sign in to the tools you use.
+Your terminals, editor and agents all use the same VM. The standard image includes Git, Go, Node.js, Python, Docker and tmux. New workstations have one encrypted 500 GiB disk shared by Linux, hibernation, Docker and your projects. You bring your own repository and sign in to the tools you use.
 
 | I want to… | Start here |
 | --- | --- |

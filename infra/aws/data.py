@@ -1,4 +1,4 @@
-"""Snapshot or verify one retained personal workstation data disk. No restore or deletion permissions needed."""
+"""Snapshot or verify one retained personal workstation disk. No restore or deletion permissions needed."""
 
 import argparse
 import json
@@ -29,31 +29,41 @@ def source(stack):
     require(params["Enrollment"] == "closed", "enrollment is still open")
     out = {o["OutputKey"]: o["OutputValue"] for o in stack["Outputs"]}
     tags = {"Miso" + key: params[key] for key in ("Slot", "Owner", "Generation")}
-    return out["InstanceId"], out["DataVolumeId"], dict(tags, Project="miso-workstations")
+    return out["InstanceId"], out.get("DataVolumeId"), dict(tags, Project="miso-workstations")
 
 
-def snapshot(ec2, stack, confirm_volume):
+def identify(ec2, stack):
     instance, volume, tags = source(stack)
-    require(confirm_volume == volume, "confirm the source DataVolumeId")
     (reservation,) = ec2.describe_instances(InstanceIds=[instance])["Reservations"]
     (node,) = reservation["Instances"]
     tagged(node, **tags, MisoWorkstation="managed")
+    if volume is not None:
+        return instance, volume, tags, node, False
+    (root,) = node["BlockDeviceMappings"]
+    require(node["InstanceId"] == instance and root["DeviceName"] == node["RootDeviceName"]
+            and root["Ebs"]["DeleteOnTermination"] is False, "expected one retained root")
+    return instance, root["Ebs"]["VolumeId"], tags, node, True
+
+
+def snapshot(ec2, stack, confirm_volume):
+    instance, volume, tags, node, root = identify(ec2, stack)
+    require(confirm_volume == volume, "confirm the attached source volume")
     require(node["State"]["Name"] == "stopped", "quiesce the application and stop the workstation first")
     (disk,) = ec2.describe_volumes(VolumeIds=[volume])["Volumes"]
-    tagged(disk, **tags, MisoWorkstation="durable-data")
-    require(disk["Encrypted"] and disk["Size"] == 172, "unexpected source volume")
+    tagged(disk, **tags, MisoWorkstation="managed" if root else "durable-data")
+    require(disk["Encrypted"] and disk["Size"] == (500 if root else 172), "unexpected source volume")
     (device,) = disk["Attachments"]
     require(
         device["InstanceId"] == instance
-        and device["Device"] == "/dev/sdf"
+        and device["Device"] == (node["RootDeviceName"] if root else "/dev/sdf")
         and device["State"] == "attached"
         and not device["DeleteOnTermination"],
         "unexpected volume attachment",
     )
-    label = dict(tags, MisoWorkstation="backup", MisoSourceVolume=volume)
+    label = dict(tags, MisoWorkstation="root-backup" if root else "backup", MisoSourceVolume=volume)
     return ec2.create_snapshot(
         VolumeId=volume,
-        Description="Miso workstation data only",
+        Description="Miso private system and data" if root else "Miso workstation data only",
         TagSpecifications=[
             {"ResourceType": "snapshot", "Tags": [{"Key": k, "Value": v} for k, v in label.items()]}
         ],
@@ -61,22 +71,22 @@ def snapshot(ec2, stack, confirm_volume):
 
 
 def check(ec2, stack, snapshot_id):
-    _, volume, tags = source(stack)
+    _, volume, tags, _, root = identify(ec2, stack)
     require(re.fullmatch("snap-[a-f0-9]{17}", snapshot_id), "invalid snapshot id")
     (snap,) = ec2.describe_snapshots(OwnerIds=[ACCOUNT], SnapshotIds=[snapshot_id])["Snapshots"]
-    tagged(snap, **tags, MisoWorkstation="backup", MisoSourceVolume=volume)
+    tagged(snap, **tags, MisoWorkstation="root-backup" if root else "backup", MisoSourceVolume=volume)
     require(
         snap["State"] == "completed"
         and snap["OwnerId"] == ACCOUNT
         and snap["Encrypted"]
         and snap["VolumeId"] == volume
-        and snap["VolumeSize"] == 172,
+        and snap["VolumeSize"] == (500 if root else 172),
         "unverified snapshot",
     )
     acl = ec2.describe_snapshot_attribute(SnapshotId=snapshot_id, Attribute="createVolumePermission")
     require(acl["CreateVolumePermissions"] == [], "snapshot is shared")
     return {
-        "RestoreSnapshot": snapshot_id,
+        ("RootSnapshot" if root else "RestoreSnapshot"): snapshot_id,
         "Slot": tags["MisoSlot"],
         "Owner": tags["MisoOwner"],
         "SourceGeneration": tags["MisoGeneration"],

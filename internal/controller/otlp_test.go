@@ -33,7 +33,7 @@ func TestOTLPConfiguration(t *testing.T) {
 		}
 	}
 	write(dummyConfig)
-	if _, ok := readOTLP(path, "slot1", uid); !ok {
+	if c, ok := readOTLP(path, "slot1", uid); !ok || c.StorageGiB["slot1"] != 300 {
 		t.Fatal("valid file rejected")
 	}
 	if _, ok := readOTLP(path, "slot2", uid); ok {
@@ -128,7 +128,7 @@ func TestOTLPSampleAndEvents(t *testing.T) {
 		t.Fatal("CloudWatch queue changed")
 	}
 	now := time.Unix(1800000001, 0)
-	raw, err := otlpBatch(m.Slot, m.Size, 250, r, data, now)
+	raw, err := otlpBatch(m.Slot, m.Size, 250, 500, r, data, now)
 	if err != nil || bytes.Contains(raw, []byte("forbidden")) {
 		t.Fatal("unexpected secret or invalid sample")
 	}
@@ -142,9 +142,35 @@ func TestOTLPSampleAndEvents(t *testing.T) {
 		}
 	}
 	r.Guest.Reason, r.Guest.Resume, r.Guest.State = "forbidden", "forbidden", "forbidden"
-	raw, err = otlpBatch(m.Slot, m.Size, 250, r, append(data, sample{MetricName: "forbidden"}), now)
+	raw, err = otlpBatch(m.Slot, m.Size, 250, 500, r, append(data, sample{MetricName: "forbidden"}), now)
 	if err != nil || bytes.Contains(raw, []byte("forbidden")) {
 		t.Fatal("free-form values escaped allowlist")
+	}
+}
+
+func TestOTLPDiskLayouts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "telemetry")
+	for _, tc := range []struct {
+		storage string
+		valid   bool
+	}{{`{"slot1":500}`, true}, {`{"slot1":300}`, true}, {`{"slot2":500}`, false}, {`{"slot1":128}`, false}} {
+		if err := os.WriteFile(path, []byte(dummyConfig[:len(dummyConfig)-1]+`,"storage_gib":`+tc.storage+"}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c, ok := readOTLP(path, "slot1", uint32(os.Getuid()))
+		if ok != tc.valid {
+			t.Fatal(tc.storage)
+		}
+		if ok {
+			raw, err := otlpBatch("slot1", "standard", 125, c.StorageGiB["slot1"], result{Power: "stopped"}, []sample{{MetricName: "Running"}}, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := decodeBatch(t, raw)[0]
+			if math.Abs(a["storage_usd"].(float64)*43800-float64(c.StorageGiB["slot1"])*0.08) > 1e-8 {
+				t.Fatal(a)
+			}
+		}
 	}
 }
 
@@ -152,7 +178,7 @@ func TestOTLPBilling(t *testing.T) {
 	m := machine{}
 	for _, power := range []string{"running", "stopping", "stopped", "pending", ""} {
 		r := result{Power: power, sleepRequested: true}
-		raw, err := otlpBatch("slot1", "standard", 250, r, m.measurements(r), time.Now())
+		raw, err := otlpBatch("slot1", "standard", 250, 500, r, m.measurements(r), time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +198,7 @@ func TestOTLPBilling(t *testing.T) {
 				t.Error("missing provisional sleep")
 			}
 		}
-		for k, want := range map[string]float64{"cost_usd": cost + 29.0/43800, "compute_usd": cost, "savings_usd": save, "storage_usd": 29.0 / 43800, "observed_hours": 1.0 / 60} {
+		for k, want := range map[string]float64{"cost_usd": cost + 45.0/43800, "compute_usd": cost, "savings_usd": save, "storage_usd": 45.0 / 43800, "observed_hours": 1.0 / 60} {
 			if math.Abs(a[k].(float64)-want) > 1e-12 {
 				t.Error(k, a[k])
 			}
@@ -240,7 +266,7 @@ func TestOTLPResizeOnlyReportsValidatedRequest(t *testing.T) {
 		{"large", past, true}, {"standard", past, false}, {"", past, false}, {"private-owner", past, false},
 		{"memory", now.Add(2 * time.Minute), false}, {"memory", time.Time{}, false},
 	} {
-		raw, err := otlpBatch("slot1", "standard", 250, result{Power: "stopped", RequestedSize: tc.size, RequestedAt: tc.at, Request: "private-owner"}, nil, now)
+		raw, err := otlpBatch("slot1", "standard", 250, 500, result{Power: "stopped", RequestedSize: tc.size, RequestedAt: tc.at, Request: "private-owner"}, nil, now)
 		if err != nil || bytes.Contains(raw, []byte("private-owner")) {
 			t.Fatal("invalid or sensitive payload")
 		}

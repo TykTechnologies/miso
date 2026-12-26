@@ -30,6 +30,7 @@ class Seat:
     instance: str
     size: str
     throughput: int = 125
+    storage_gib: int = 500
 
     @property
     def hourly(self):
@@ -37,20 +38,21 @@ class Seat:
 
     @property
     def storage(self):
-        return 300 * 0.08 + (self.throughput - 125) * 0.04
+        return self.storage_gib * 0.08 + (self.throughput - 125) * 0.04
 
 
 def parse_seat(value):
     parts = value.split(":")
     if (
-        len(parts) not in (3, 4)
+        len(parts) not in (3, 4, 5)
         or not re.fullmatch("[a-z0-9][a-z0-9-]{0,23}", parts[0])
         or not re.fullmatch(INSTANCE, parts[1])
         or parts[2] not in PROFILES
-        or (len(parts) == 4 and parts[3] not in ["125", "250", "500"])
+        or (len(parts) == 5 and parts[4] not in ["300", "500"])
+        or (len(parts) >= 4 and parts[3] not in ["125", "250", "500"])
     ):
-        raise argparse.ArgumentTypeError("expected opaque-slot:i-…:standard|memory|large[:125|250|500]")
-    return Seat(*parts[:3], int(parts[3]) if len(parts) == 4 else 125)
+        raise argparse.ArgumentTypeError("expected opaque-slot:i-…:standard|memory|large[:125|250|500[:300|500]]")
+    return Seat(*parts[:3], int(parts[3]) if len(parts) >= 4 else 125, int(parts[4]) if len(parts) == 5 else 500)
 
 
 def monthly(seats, field):
@@ -163,7 +165,7 @@ def render_group(widgets, y, seats, label, controller, guard):
 
     text(
         "### Month to date · UTC\nEach minute sample covers one minute. Compare sampled hours with elapsed hours. "
-        "Cost includes observed compute and 300 GiB gp3 prorated over 730 hours. Savings compare with always-on compute. "
+        "Cost includes observed compute and configured gp3 storage prorated over 730 hours. Savings compare with always-on compute. "
         "Shared resources, network, snapshots, discounts and monitoring are excluded.",
         3,
     )
@@ -274,7 +276,9 @@ def verify_ids(ec2, args):
                 if d["DeviceName"] == node["RootDeviceName"]
             ]
             (disk,) = ec2.describe_volumes(VolumeIds=[root])["Volumes"]
-            if disk["Throughput"] != seat.throughput or disk["Size"] != 128 or disk["VolumeType"] != "gp3":
+            if (disk["Throughput"] != seat.throughput or disk["VolumeType"] != "gp3"
+                    or (disk["Size"], len(node["BlockDeviceMappings"])) != (
+                        (500, 1) if seat.storage_gib == 500 else (128, 2))):
                 raise ValueError("check root volume capacity or throughput")
     return nodes
 

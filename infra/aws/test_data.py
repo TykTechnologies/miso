@@ -71,6 +71,28 @@ class Backup(unittest.TestCase):
             {"Slot": "slot1", "Owner": "user1", "SourceGeneration": "g1", "RestoreSnapshot": SNAPSHOT},
         )
 
+    def test_single_root_backup_is_never_a_data_restore(self):
+        self.stack["Outputs"].pop()
+        mapping = {"DeviceName": "/dev/xvda", "Ebs": {"VolumeId": VOLUME, "DeleteOnTermination": False}}
+        self.node.update(InstanceId=INSTANCE, RootDeviceName="/dev/xvda", BlockDeviceMappings=[mapping])
+        self.device.update(Device="/dev/xvda")
+        self.disk.update(Size=500, Tags=tags("managed"))
+        with self.assertRaises(ValueError):
+            data.snapshot(self.ec2, self.stack, "wrong")
+        mapping["Ebs"]["DeleteOnTermination"] = True
+        with self.assertRaises(ValueError):
+            data.snapshot(self.ec2, self.stack, VOLUME)
+        mapping["Ebs"]["DeleteOnTermination"] = False
+        self.ec2.create_snapshot.assert_not_called()
+        self.assertEqual(data.snapshot(self.ec2, self.stack, VOLUME), SNAPSHOT)
+        self.backup.update(VolumeSize=500, Tags=self.ec2.create_snapshot.call_args.kwargs["TagSpecifications"][0]["Tags"])
+        verified = data.check(self.ec2, self.stack, SNAPSHOT)
+        self.assertEqual(verified["RootSnapshot"], SNAPSHOT)
+        self.assertNotIn("RestoreSnapshot", verified)
+        self.ec2.describe_snapshot_attribute.return_value["CreateVolumePermissions"] = [{"Group": "all"}]
+        with self.assertRaises(ValueError):
+            data.check(self.ec2, self.stack, SNAPSHOT)
+
     def test_refuse_unsafe_copy(self):
         for obj, key, bad in [
             (self.node["State"], "Name", "running"),

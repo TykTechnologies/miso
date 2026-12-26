@@ -130,24 +130,35 @@ class Boundaries(unittest.TestCase):
         self.assertEqual(node["GroupSet"], [{"ImportValue": {"Fn::Sub": "${PerimeterStack}-SecurityGroup"}}])
         self.assertEqual(node["SubnetId"], {"ImportValue": {"Fn::Sub": "${PerimeterStack}-Subnet"}})
 
+    def test_single_builder_and_benchmark_disk(self):
+        resources = STACKS["synthetic"]["Resources"].values()
+        self.assertFalse(any(item["Type"] in ("AWS::EC2::Volume", "AWS::EC2::VolumeAttachment")
+                             for item in resources))
+        node = props("synthetic", "Node")
+        (root,) = node["BlockDeviceMappings"]
+        self.assertEqual(root["Ebs"]["VolumeSize"], 500)
+        script = node["UserData"]["Fn::Base64"]["Sub"][0]
+        self.assertNotIn("MISO_RESTORE", script)
+        self.assertNotIn("MISO_DATA_VOLUME_ID", script)
+
     def test_ownership_and_storage(self):
         stack = STACKS["workstation"]
         node = props("workstation", "Node")
-        for name in ("Node", "Data", "DataAttachment"):
+        for name in ("Node",):
             obj = stack["Resources"][name]
             self.assertEqual((obj["DeletionPolicy"], obj["UpdateReplacePolicy"]), ("Retain", "Retain"))
         self.assertIs(node["DisableApiTermination"], True)
         self.assertIs(node["HibernationOptions"]["Configured"], True)
         self.assertEqual(node["InstanceInitiatedShutdownBehavior"], "stop")
-        data = props("workstation", "Data")
-        self.assertEqual(node["BlockDeviceMappings"][0]["Ebs"]["VolumeSize"] + data["Size"], 300)
-        self.assertEqual(
-            props("workstation", "DataAttachment"),
-            {"InstanceId": ref("Node"), "VolumeId": ref("Data"), "Device": "/dev/sdf"},
-        )
+        (root,) = node["BlockDeviceMappings"]
+        self.assertEqual(root["Ebs"]["VolumeSize"], 500)
+        self.assertIs(root["Ebs"]["DeleteOnTermination"], False)
+        self.assertIs(root["Ebs"]["Encrypted"], True)
+        self.assertNotIn("RestoreSnapshot", stack["Parameters"])
+        self.assertTrue(all(r["Type"] not in ("AWS::EC2::Volume", "AWS::EC2::VolumeAttachment")
+                            for r in stack["Resources"].values()))
         for name in ("Slot", "Generation", "Owner"):
             self.assertEqual(tags(node)["Miso" + name], ref(name))
-            self.assertEqual(tags(data)["Miso" + name], ref(name))
         for n in range(256):
             allowed = re.fullmatch(stack["Parameters"]["HostOctet"]["AllowedPattern"], str(n))
             self.assertEqual(bool(allowed), 132 <= n <= 190)

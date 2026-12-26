@@ -112,7 +112,7 @@ import json, sys, os, grp, tempfile
 p=json.load(sys.stdin)["Parameter"]
 key=p["Value"]
 if p["Type"]!="SecureString" or not 24<=len(key)<=2048 or not key.isascii() or not key.isprintable() or " " in key: sys.exit(1)
-cfg=dict(endpoint="https://ingestion.eu.bronto.io/v1/logs",headers={"x-bronto-api-key":key,"x-bronto-dataset":"miso-dev-workstations","x-bronto-collection":"pilot"},root_throughput_mib_s={f"miso{i:02}":125 for i in range(2,22)})
+cfg=dict(endpoint="https://ingestion.eu.bronto.io/v1/logs",headers={"x-bronto-api-key":key,"x-bronto-dataset":"miso-dev-workstations","x-bronto-collection":"pilot"},storage_gib={f"miso{i:02}":500 for i in range(2,22)},root_throughput_mib_s={f"miso{i:02}":125 for i in range(2,22)})
 with tempfile.NamedTemporaryFile(dir=".",delete=False,mode="w") as f:
     json.dump(cfg,f)
     f.flush()

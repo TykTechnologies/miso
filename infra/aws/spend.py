@@ -66,12 +66,15 @@ def report(cw, ec2, args, nodes, now):
                    if v["DeviceName"] == node["RootDeviceName"]]
         ids = [d["Ebs"]["VolumeId"] for d in node["BlockDeviceMappings"]]
         disks = ec2.describe_volumes(VolumeIds=ids)["Volumes"]
-        if len(disks) != 2 or any(v["VolumeType"] != "gp3" or v["Iops"] != 3000 for v in disks):
+        if len(disks) != (1 if seat.storage_gib == 500 else 2) or any(v["VolumeType"] != "gp3" or v["Iops"] != 3000 for v in disks):
             raise ValueError("check pilot disks before estimating spend")
         (root_disk,) = [v for v in disks if v["VolumeId"] == root]
-        (data_disk,) = [v for v in disks if v["VolumeId"] != root]
-        if data_disk["Size"] != 172 or data_disk["Throughput"] != 125:
-            raise ValueError("check data volume before estimating spend")
+        if root_disk["Throughput"] != seat.throughput or root_disk["Size"] != (500 if seat.storage_gib == 500 else 128):
+            raise ValueError("check root volume before estimating spend")
+        if seat.storage_gib == 300:
+            (data_disk,) = [v for v in disks if v["VolumeId"] != root]
+            if data_disk["Size"] != 172 or data_disk["Throughput"] != 125:
+                raise ValueError("check data volume before estimating spend")
         since = max(start, root_disk["CreateTime"].replace(second=0, microsecond=0))
         points = list(buckets(cw, since, end, "Miso/Workstations", "Running", "Slot", seat.slot,
                               ["Minimum", "Maximum", "SampleCount"]))

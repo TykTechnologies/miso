@@ -24,7 +24,8 @@ class BuildTest(unittest.TestCase):
             "Tags": [{"Key": "MisoWorkstation", "Value": "synthetic"},
                      {"Key": "MisoSlot", "Value": "builder"},
                      {"Key": "MisoOwner", "Value": "validation-only"}],
-            "BlockDeviceMappings": [{}], "MetadataOptions": {"HttpTokens": "required"},
+            "RootDeviceName": "/dev/xvda", "HibernationOptions": {"Configured": False},
+            "BlockDeviceMappings": [{"DeviceName": "/dev/xvda"}], "MetadataOptions": {"HttpTokens": "required"},
         }
 
     def test_build_host_must_be_disposable(self):
@@ -33,9 +34,34 @@ class BuildTest(unittest.TestCase):
                 ("Tags", []), ("State", {"Name": "stopped"}), ("PublicIpAddress", "192.0.2.1"),
                 ("InstanceId", "i-" + "1" * 17), ("Architecture", "arm64"),
                 ("BlockDeviceMappings", [{}, {}]), ("MetadataOptions", {"HttpTokens": "optional"}),
-                ("InstanceInitiatedShutdownBehavior", "terminate")]:
+                ("HibernationOptions", {"Configured": True}), ("HibernationOptions", {}),
+                ("RootDeviceName", "/dev/sdf"), ("InstanceInitiatedShutdownBehavior", "terminate")]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 pipeline.validate_host(dict(self.host, **{key: value}), self.instance)
+
+    def test_builder_and_candidate_must_match_single_encrypted_root(self):
+        root = {"Encrypted": True, "Size": 500, "VolumeType": "gp3"}
+        pipeline.validate_root(root)
+        for change in ({"Size": 128}, {"Encrypted": False}, {"VolumeType": "gp2"}):
+            with self.assertRaises(ValueError):
+                pipeline.validate_root(dict(root, **change))
+
+        ebs = {"VolumeSize": 500, "VolumeType": "gp3", "SnapshotId": "snap-test", "Encrypted": True}
+        disk = {"DeviceName": "/dev/xvda", "Ebs": ebs}
+        image = {"ImageId": "ami-test", "Public": False, "RootDeviceName": "/dev/xvda",
+                 "BlockDeviceMappings": [disk],
+                 "Tags": [{"Key": "MisoDiskLayout", "Value": "root-500-v1"},
+                          {"Key": "MisoBuildSha256", "Value": "abc"}]}
+        pipeline.validate_candidate(image, "ami-test", "abc")
+        for change in ({"Public": True}, {"Tags": []}, {"Tags": image["Tags"][1:]},
+                       {"ImageId": "ami-other"}, {"BlockDeviceMappings": [disk, disk]},
+                       {"BlockDeviceMappings": [dict(disk, DeviceName="/dev/sdf")]}):
+            with self.assertRaises(ValueError):
+                pipeline.validate_candidate(dict(image, **change), "ami-test", "abc")
+        for change in ({"Encrypted": False}, {"VolumeType": "gp2"}, {"VolumeSize": 128}, {"SnapshotId": ""}):
+            with self.assertRaises(ValueError):
+                altered = dict(disk, Ebs=dict(ebs, **change))
+                pipeline.validate_candidate(dict(image, BlockDeviceMappings=[altered]), "ami-test", "abc")
 
     def test_seal_requires_exact_payload(self):
         sha = "a" * 64
