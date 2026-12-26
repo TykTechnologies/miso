@@ -68,3 +68,17 @@ func TestPublicOrgOutputs(t *testing.T) {
 		}
 	}
 }
+
+func TestReadPrecreatedProfileOption(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "profile.json")
+	for _, v := range []string{"true", "false", `"true"`} {
+		raw := `{"account":"987654321098","domain":"demo.example.net","pilot_login":"ops@demo.example.net","primary":"10.123.40.0/24","team":"10.123.41.0/24","precreate_profiles":` + v + "}"
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		profile, err := readProfile(path)
+		if (err != nil) != (v == `"true"`) || profile.PrecreateProfiles != (v == "true") {
+			t.Fatalf("precreate_profiles=%s err=%v", v, err)
+		}
+	}
+}

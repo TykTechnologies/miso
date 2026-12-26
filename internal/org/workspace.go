@@ -24,18 +24,19 @@ import (
 const modulePath = "github.com/probelabs/miso"
 
 type Profile struct {
-	AccountLabel     string `json:"account_label,omitempty"`
-	Account          string `json:"account"`
-	Domain           string `json:"domain"`
-	Operator         string `json:"pilot_login"`
-	Primary          string `json:"primary"`
-	Team             string `json:"team"`
-	Namespace        string `json:"namespace,omitempty"`
-	PrimaryHost      string `json:"primary_host,omitempty"`
-	PilotHost        string `json:"pilot_host,omitempty"`
-	OriginalInstance string `json:"original_instance,omitempty"`
-	IsolatedInstance string `json:"isolated_instance,omitempty"`
-	BrontoEU         bool   `json:"bronto_eu,omitempty"`
+	AccountLabel      string `json:"account_label,omitempty"`
+	Account           string `json:"account"`
+	Domain            string `json:"domain"`
+	Operator          string `json:"pilot_login"`
+	Primary           string `json:"primary"`
+	Team              string `json:"team"`
+	Namespace         string `json:"namespace,omitempty"`
+	PrimaryHost       string `json:"primary_host,omitempty"`
+	PilotHost         string `json:"pilot_host,omitempty"`
+	OriginalInstance  string `json:"original_instance,omitempty"`
+	IsolatedInstance  string `json:"isolated_instance,omitempty"`
+	PrecreateProfiles bool   `json:"precreate_profiles,omitempty"`
+	BrontoEU          bool   `json:"bronto_eu,omitempty"`
 }
 
 func (p Profile) validate() error {

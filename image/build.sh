@@ -47,9 +47,13 @@ EOF
 systemctl daemon-reload
 systemctl mask --now sshd.service
 systemctl enable hibinit-agent.service acpid.service
-# Preload digest-verified support images outside Docker state. Docker data
-# moves to a fresh encrypted volume per owner on the assigned machine.
+# Bake the image cache on a clean builder. A containerd image store needs
+# a different layout, so refuse to produce a partial seed on a driver change.
 systemctl start docker.service
+[[ $(docker info --format '{{.Driver}} {{.DockerRootDir}}') == 'overlay2 /var/lib/docker' ]]
+containers=$(docker ps -aq)
+existing=$(docker image ls -aq)
+[[ -z $containers && -z $existing ]]
 images=()
 while read -r ref; do
     [[ $ref =~ ^[a-z0-9./:-]+@sha256:[0-9a-f]{64}$ ]]
@@ -57,8 +61,19 @@ while read -r ref; do
     docker tag "$ref" "${ref%@*}"
     images+=("${ref%@*}")
 done <images.lock
-docker save "${images[@]}" | gzip -1 >/opt/miso/dependencies.tar.gz
-sha256sum /opt/miso/dependencies.tar.gz >/opt/miso/dependencies.sha256
+docker image inspect --format '{{.Id}} {{.Architecture}}' "${images[@]}" >/opt/miso/image-ids
+# Only copy the stopped, classic overlay2 image store. Never snapshot the
+# builder daemon identity, networking database, containers or named volumes.
+# Do this before any container runs to exclude writable layers.
+systemctl stop docker.socket docker.service containerd.service
+[[ ! -e /var/lib/workstation && ! -L /var/lib/workstation ]]
+install -d -m0700 /var/lib/workstation
+install -d -m0755 /var/lib/workstation/data
+install -d -m0700 /var/lib/workstation/data/docker/image
+cp -a /var/lib/docker/image/overlay2 /var/lib/workstation/data/docker/image/
+cp -a /var/lib/docker/overlay2 /var/lib/workstation/data/docker/
+install -m0600 /opt/miso/build.sha256 /var/lib/workstation/seed.sha256
+systemctl start docker.service
 /usr/local/bin/miso-verify tools
 # Running as root hides unreadable package manifests in vendor archives.
 (

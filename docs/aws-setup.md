@@ -72,6 +72,8 @@ Use [synthetic.yaml](../infra/aws/synthetic.yaml) twice, once for each disposabl
 | `miso-workstations-builder` | `builder` | Reviewed full x86_64 Amazon Linux 2023 base AMI |
 | `miso-workstations-trial` | `benchmark` | Private candidate produced by the builder |
 
+Both disposable stacks use one encrypted 500 GiB root. The builder verifies and preloads Docker images. First boot checks their identities before admitting SSH. The trial runs the full container checks.
+
 Create only the builder first. Verify the instance is private and online in SSM. Set `BUILDER` to its `InstanceId` output, `BUCKET` to the foundation `BucketName` and `VERSION` to a new image version of 1–40 letters, digits, dots or hyphens.
 
 ```sh
@@ -89,7 +91,7 @@ python3 tools/verify_trial.py "$GUEST_AMI"
 python3 tools/benchmark.py --stack trial --cycles 1 --cold
 ```
 
-Check for `MISO_TRIAL_VERIFIED` and a successful cold boot (`restored=false`) followed by hibernation and resume (`restored=true`). The benchmark stops the trial at the end. Have an authorized operator set `MisoImageState=tested` on the verified private AMI, keeping `MisoWorkstation=image`. Remove the two disposable stacks after checking their resources. Retain the approved AMI and its backing snapshot.
+Check for `MISO_TRIAL_VERIFIED` and a successful cold boot (`restored=false`) followed by hibernation and resume (`restored=true`). The benchmark stops the trial at the end. Have an authorized operator set `MisoImageState=tested` on the verified private AMI, keeping `MisoWorkstation=image` and `MisoDiskLayout=root-500-v1`. Remove the two disposable stacks after checking their resources. Retain the approved AMI and its backing snapshot.
 
 ### 4. Isolate workstation traffic
 
@@ -110,3 +112,11 @@ Verify `MISO_GUARD_STARTED` and the expected digest in the guard instance consol
 Create `miso-workstations-team-network` from [team-network.yaml](../infra/aws/team-network.yaml). Set `VpcId` from the foundation and `GuardGroup` from the perimeter’s `GuardSG`. Record all three security group outputs and the new `BucketName`. This second bucket is the private exchange for enrollment. Keep the foundation bucket for build artifacts.
 
 **Continue to [prepare the inventory](team-operations.md#prepare-the-inventory)** with the three permanent stacks, approved image IDs and operator workspace intact.
+
+## Protect workstation data
+
+A developer VM retains its encrypted 500 GiB root after termination. Track retained disks in inventory and billing. A retained disk alone provides no independent backup. The disposable builder and trial discard their roots on termination.
+
+For a protected workstation stack, close enrollment, quiesce applications and cleanly shut down the OS. Confirm the attached volume ID and owner independently. From the rendered build, use [data.py](../infra/aws/data.py) with `--stack "$STACK" snapshot --confirm-volume "$VOLUME"`. After completion run it with `--stack "$STACK" check --snapshot-id "$SNAPSHOT"` before removing the source stack.
+
+A `RootSnapshot` includes the OS, machine identity and potentially sensitive user state. Keep it private and encrypted. Recover files for the same owner from an isolated offline copy. Never boot it as a replacement guest, publish it as a base image or pass it to the older data-only restore path. Existing two-volume stacks still produce a `RestoreSnapshot` of the separate data volume.

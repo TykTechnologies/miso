@@ -184,6 +184,30 @@ def permissions(bucket, subnet, group, image, urls):
                 "PolicyDocument": tm.guest_boundary(s),
             },
         }
+        if tm.PRECREATE_PROFILES:
+            # No grants until an assignment-specific guest stack installs them.
+            name = tm.profile_name(s)
+            resources["Guest" + s] = {
+                "Type": "AWS::IAM::Role",
+                "Properties": {
+                    "RoleName": name,
+                    "Path": tm._guest_path(s),
+                    "PermissionsBoundary": {"Ref": "Boundary" + s},
+                    "AssumeRolePolicyDocument": tm.guest_trust(),
+                    "Tags": [
+                        {"Key": "MisoSlot", "Value": s},
+                        {"Key": "MisoGeneration", "Value": "g1"},
+                    ],
+                },
+            }
+            resources["Profile" + s] = {
+                "Type": "AWS::IAM::InstanceProfile",
+                "Properties": {
+                    "InstanceProfileName": name,
+                    "Path": tm._guest_path(s),
+                    "Roles": [{"Ref": "Guest" + s}],
+                },
+            }
         exec_policy = tm.exec_policy(s, image, subnet, group)
         exec_policy["Statement"].append(
             allow("s3:GetObject", [tm._template_object(u) for u in urls[s].values()])

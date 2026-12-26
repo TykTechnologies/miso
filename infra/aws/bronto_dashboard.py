@@ -24,7 +24,7 @@ import uuid
 
 TITLE = "Miso developer workstations | Usage, estimated costs and reliability"
 ESTIMATE = (
-    "Estimated USD over observed minutes only. Ohio on-demand Linux and 300 GiB gp3. "
+    "Estimated USD over observed minutes only. Ohio on-demand Linux and configured gp3 storage. "
     "Gaps undercount, duplicate samples inflate totals. Excludes shared services, backups, "
     "traffic, discounts, taxes and credits. Compare with AWS billing."
 )
@@ -120,7 +120,7 @@ def render(dataset, prefix=""):
     panel(
         "Peak memory and data disk use by seat",
         "line",
-        "Ready guests only. Disk excludes the root volume.",
+        "Ready guests only. Disk measures /data, which shares root space on single-volume machines.",
         query("memory_percent", "max", unit="percent"),
         query("data_disk_percent", "max", unit="percent"),
     )

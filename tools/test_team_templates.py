@@ -7,8 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import team_infra
 import team_templates as team
@@ -32,7 +31,7 @@ class TeamTemplates(unittest.TestCase):
         for changed in (False, True):
             original = team.render
 
-            def render(*args, closed=False):
+            def render(*args, closed=False, original=original, changed=changed):
                 body = original(*args, closed=closed)
                 if closed == changed:
                     body["Description"] = "different"
@@ -41,6 +40,7 @@ class TeamTemplates(unittest.TestCase):
             with patch.object(team, "render", render):
                 self.assertNotEqual(team.fleet_digest(), before)
 
+    @patch.object(team, "PRECREATE_PROFILES", False)
     def test_all_team_slots(self):
         self.assertEqual(len(team.SLOTS), 20)
         for n in range(2, 22):
@@ -63,7 +63,6 @@ class TeamTemplates(unittest.TestCase):
                     "ImageId": AMI,
                     "Size": "standard",
                     "RootThroughput": 125,
-                    "RestoreSnapshot": "",
                 }
                 self.assertEqual(
                     params.keys(), fixed.keys() | {"Owner", "EnrollmentSecretArn", "Enrollment"}
@@ -72,7 +71,14 @@ class TeamTemplates(unittest.TestCase):
                     self.assertEqual(params[name]["AllowedValues"], [value])
                 self.assertEqual(params["Enrollment"]["AllowedValues"], ["open", "closed"])
                 self.assertEqual(params["Enrollment"]["Default"], "closed")
-                self.assertNotIn("SnapshotId", doc["Resources"]["Data"]["Properties"])
+                for key in ("Data", "DataAttachment"):
+                    self.assertNotIn(key, doc["Resources"])
+                self.assertNotIn("DataVolumeId", doc["Outputs"])
+                (mapping,) = doc["Resources"]["Node"]["Properties"]["BlockDeviceMappings"]
+                root = mapping["Ebs"]
+                self.assertEqual(root["VolumeSize"], 500)
+                self.assertTrue(root["Encrypted"])
+                self.assertFalse(root["DeleteOnTermination"])
                 self.assertEqual(
                     doc["Resources"]["GuestRole"]["Properties"]["PermissionsBoundary"], arn
                 )
@@ -119,6 +125,7 @@ class TeamTemplates(unittest.TestCase):
         ):
             self.assertFalse(re.fullmatch(pattern, other))
 
+    @patch.object(team, "PRECREATE_PROFILES", False)
     def test_intrinsics_and_grant_closure(self):
         doc = team.render("miso02", AMI, BOUNDARY)
         self.assertEqual(
@@ -205,11 +212,9 @@ class TeamTemplates(unittest.TestCase):
             "Owner": "f" * 32,
             "Prefix": "10.90.41",
             "HostOctet": "134",
-            "Data": "vol-" + "a" * 17,
             "AWS::AccountId": "123456789012",
             "AWS::Region": "us-east-2",
             "EnrollmentSecretArn": SECRET,
-            "RestoreSnapshot": "",
         }
         user_data = re.sub(r"\$\{([^}]+)\}", lambda m: values[m[1]], script) + team_boot
         self.assertLessEqual(len(user_data.encode()), 16384)
@@ -267,6 +272,7 @@ class TeamPolicies(unittest.TestCase):
             if s["Action"] == action or isinstance(s["Action"], list) and action in s["Action"]
         ]
 
+    @patch.object(team, "PRECREATE_PROFILES", False)
     def test_isolated_execution_roles(self):
         for slot in team.SLOTS:
             policy = team.exec_policy(slot, AMI, self.subnet, self.sg)
@@ -310,14 +316,93 @@ class TeamPolicies(unittest.TestCase):
             self.assertEqual(
                 instance["Condition"]["StringEquals"]["ec2:InstanceType"], "m6a.2xlarge"
             )
-            (data,) = self.grants(policy, "ec2:CreateVolume")
-            for grant, size in ((root, 128), (data, 172)):
-                self.assertEqual(grant["Condition"]["NumericEquals"]["ec2:VolumeSize"], size)
-                self.assertEqual(grant["Condition"]["Bool"]["ec2:Encrypted"], "true")
-            for grant in self.grants(policy, "ec2:AttachVolume"):
+            self.assertEqual(root["Condition"]["NumericEquals"]["ec2:VolumeSize"], 500)
+            self.assertEqual(root["Condition"]["Bool"]["ec2:Encrypted"], "true")
+            self.assertEqual(root["Condition"]["StringEquals"]["ec2:VolumeType"], "gp3")
+            for action in ("ec2:CreateVolume", "ec2:AttachVolume"):
+                self.assertFalse(self.grants(policy, action))
+            (create_tags,) = self.grants(policy, "ec2:CreateTags")
+            self.assertEqual(
+                create_tags["Condition"]["StringEquals"]["ec2:CreateAction"], "RunInstances"
+            )
+
+    @patch.object(team, "PRECREATE_PROFILES", True)
+    def test_precreated_profiles_match_open_and_closed_templates(self):
+        urls = {s: {"create": self.url, "close": self.close} for s in team.SLOTS}
+        doc = team_infra.permissions("test-bucket", self.subnet, self.sg, AMI, urls)
+        resources = doc["Resources"]
+        self.assertLessEqual(len(resources), 500)
+        self.assertLessEqual(len(json.dumps(doc).encode()), 1024 * 1024)
+        for slot in team.SLOTS:
+            with self.subTest(slot=slot):
+                role = resources["Guest" + slot]["Properties"]
+                profile = resources["Profile" + slot]["Properties"]
+                name = role["RoleName"]
+                path = f"/miso-workstations/team/{slot}-g1/"
+                self.assertNotIn("Policies", role)
+                self.assertNotIn("ManagedPolicyArns", role)
+                self.assertEqual(role["PermissionsBoundary"], {"Ref": "Boundary" + slot})
+                self.assertEqual(role["Path"], path)
                 self.assertEqual(
-                    grant["Condition"]["StringEquals"]["aws:ResourceTag/MisoSlot"], slot
+                    profile,
+                    {"InstanceProfileName": name, "Path": path, "Roles": [{"Ref": "Guest" + slot}]},
                 )
+                self.assertEqual(
+                    {x["Key"]: x["Value"] for x in role["Tags"]},
+                    {"MisoSlot": slot, "MisoGeneration": "g1"},
+                )
+                boundary = team.guest_boundary_arn(slot)
+                opened = team.render(slot, AMI, boundary)
+                closed = team.render(slot, AMI, boundary, closed=True)
+                self.assertEqual(closed["Parameters"]["Enrollment"]["AllowedValues"], ["closed"])
+                closed["Parameters"]["Enrollment"]["AllowedValues"] = ["open", "closed"]
+                self.assertEqual(opened, closed)
+                guest = opened["Resources"]
+                self.assertNotIn("GuestRole", guest)
+                self.assertNotIn("Profile", guest)
+                self.assertEqual(guest["Node"]["Properties"]["IamInstanceProfile"], name)
+                self.assertEqual(guest["EnrollmentGrant"]["Condition"], "Enrolling")
+                for key in ("SelfStop", "EnrollmentGrant"):
+                    self.assertEqual(guest[key]["Properties"]["Roles"], [name])
+                arn = team.IAM + "role" + path + name
+                self.assertEqual(opened["Outputs"]["GuestRoleArn"]["Value"], arn)
+                submit = resources["Submit" + slot]["Properties"]["Policies"][0]["PolicyDocument"]
+                execute = resources["Execute" + slot]["Properties"]["Policies"][0]["PolicyDocument"]
+                for policy in (submit, execute):
+                    self.assertLessEqual(len(json.dumps(policy)), 10240)
+                    for action in (
+                        "iam:CreateRole",
+                        "iam:DeleteRole",
+                        "iam:CreateInstanceProfile",
+                        "iam:AddRoleToInstanceProfile",
+                        "iam:RemoveRoleFromInstanceProfile",
+                        "iam:DeleteInstanceProfile",
+                        "iam:UntagRole",
+                        "iam:UpdateAssumeRolePolicy",
+                        "iam:PutRolePermissionsBoundary",
+                        "iam:DeleteRolePermissionsBoundary",
+                    ):
+                        self.assertFalse(self.grants(policy, action))
+                    (read,) = self.grants(policy, "iam:GetInstanceProfile")
+                    self.assertEqual(read["Resource"], team.IAM + "instance-profile" + path + name)
+                self.assertFalse(self.grants(execute, "iam:TagRole"))
+                self.assertFalse(self.grants(submit, "iam:PutRolePolicy"))
+                for action in ("iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:PassRole"):
+                    (grant,) = self.grants(execute, action)
+                    self.assertEqual(grant["Resource"], arn)
+                (bind,) = self.grants(submit, "iam:TagRole")
+                self.assertEqual(bind["Resource"], arn)
+                cond = bind["Condition"]
+                self.assertEqual(
+                    cond["StringEquals"],
+                    {"iam:ResourceTag/MisoSlot": slot, "iam:ResourceTag/MisoGeneration": "g1"},
+                )
+                names = {"MisoOwner": 32, "MisoBootstrapSuffix": 6}
+                self.assertEqual(cond["Null"], {"iam:ResourceTag/" + k: "true" for k in names})
+                self.assertEqual(
+                    cond["StringLike"], {"aws:RequestTag/" + k: "?" * n for k, n in names.items()}
+                )
+                self.assertEqual(cond["ForAllValues:StringEquals"]["aws:TagKeys"], list(names))
 
     def test_submitter_can_only_update_to_closed_template(self):
         self.assertEqual(team.exec_role_arn("miso02"), self.role)
@@ -381,7 +466,6 @@ class DeploymentPlanTest(unittest.TestCase):
         import base64
         import io
         import tarfile
-        from unittest.mock import patch
 
         import deploy_team as deploy
         import enroll
@@ -456,6 +540,89 @@ class DeploymentPlanTest(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             deploy.plan(root, spec, instance, "0" * 64)
+
+
+@patch.object(team, "PRECREATE_PROFILES", True)
+class ProfileBinding(unittest.TestCase):
+    owner = "f" * 32
+    slot = "miso02"
+
+    def setUp(self):
+        iam = self.iam = Mock()
+        self.tags = [
+            {"Key": "MisoSlot", "Value": self.slot},
+            {"Key": "MisoGeneration", "Value": "g1"},
+        ]
+        self.role = {
+            "Arn": team._prepared_arn(self.slot, "role"),
+            "Tags": self.tags,
+            "PermissionsBoundary": {"PermissionsBoundaryArn": BOUNDARY},
+            "AssumeRolePolicyDocument": team.guest_trust(),
+        }
+        self.profile = {
+            "Arn": team._prepared_arn(self.slot, "instance-profile"),
+            "Roles": [self.role],
+        }
+        iam.get_instance_profile.return_value = {"InstanceProfile": self.profile}
+        iam.get_role.return_value = {"Role": self.role}
+        iam.list_role_policies.return_value = {"IsTruncated": False, "PolicyNames": []}
+        iam.list_attached_role_policies.return_value = {
+            "IsTruncated": False,
+            "AttachedPolicies": [],
+        }
+        iam.tag_role.side_effect = lambda **kw: self.tags.extend(kw["Tags"])
+
+    def bind(self):
+        team.bind_profile(self.iam, self.slot, self.owner, SECRET)
+
+    def test_binding_is_single_use(self):
+        self.bind()
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            self.bind()
+        self.iam.tag_role.assert_called_once_with(
+            RoleName=team.profile_name(self.slot),
+            Tags=[
+                {"Key": "MisoOwner", "Value": self.owner},
+                {"Key": "MisoBootstrapSuffix", "Value": SECRET[-6:]},
+            ],
+        )
+
+    def test_reject_cross_slot_or_invalid_binding(self):
+        for owner, arn in (
+            (self.owner, SECRET.replace("miso02", "miso03")),
+            (self.owner, SECRET + "*"),
+            ("x" * 32, SECRET),
+        ):
+            with self.assertRaises(ValueError):
+                team.bind_profile(self.iam, self.slot, owner, arn)
+        with patch.object(team, "PRECREATE_PROFILES", False), self.assertRaises(ValueError):
+            self.bind()
+        self.assertFalse(self.iam.mock_calls)
+
+    def test_fail_closed_before_tagging(self):
+        for obj, key, value in (
+            (self.role, "AssumeRolePolicyDocument", {}),
+            (self.role, "PermissionsBoundary", {"PermissionsBoundaryArn": "wrong"}),
+            (self.role, "Tags", self.tags + [{"Key": "MisoOwner", "Value": self.owner}]),
+            (self.profile, "Arn", team._prepared_arn("miso03", "instance-profile")),
+            (self.profile, "Roles", []),
+            (self.iam.list_role_policies.return_value, "PolicyNames", ["SelfStop"]),
+            (self.iam.list_attached_role_policies.return_value, "IsTruncated", True),
+        ):
+            with patch.dict(obj, {key: value}), self.assertRaises(ValueError):
+                self.bind()
+        self.iam.tag_role.assert_not_called()
+
+    @patch.object(team.time, "sleep")
+    def test_verify_after_tagging(self, sleep):
+        self.iam.tag_role.side_effect = None
+        with self.assertRaises(TimeoutError):
+            self.bind()
+        self.iam.tag_role.assert_called_once()
+        self.assertEqual(sleep.call_count, 9)
+        self.iam.tag_role.side_effect = lambda **kw: self.tags.extend(kw["Tags"][:1])
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            self.bind()
 
 
 if __name__ == "__main__":

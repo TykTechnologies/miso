@@ -71,7 +71,7 @@ class TeamWorkerTest(unittest.TestCase):
             "tailnet": "T",
             "domain": "example.org",
             "image": "ami-" + "1" * 17,
-            "monthly_cap_usd": 6600,
+            "monthly_cap_usd": 7300,
             "worker_exchange_monthly_usd": 65,
             "controller_generation": "teamc1",
             "controller_instance": "i-" + "2" * 17,

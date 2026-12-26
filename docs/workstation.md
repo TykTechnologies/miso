@@ -8,6 +8,8 @@ These examples use the [public CLI](../README.md#install-on-macos). Run connecti
 
 On your Mac, run `miso status` to check power without waking the VM. Use `miso ssh` to start work. Inside Linux, clone your project under `/data/work` using your approved Git login. Your Mac checkout and its uncommitted edits stay local. [Copy a change with Git](claude-code.md#test-a-local-edit-without-pushing-a-branch) if you want to test it remotely.
 
+On a new workstation, `/data/work` and Docker use the same 500 GiB disk as Linux and hibernation. Check available space with `df -h / /data/work` and Docker usage with `docker system df`. The two filesystem rows show the same space, so count it once. Existing two-volume workstations keep their original layout. Push work you want to keep to your Git remote.
+
 In a Go project on the VM, start a test that can survive a dropped SSH connection.
 
 ```sh

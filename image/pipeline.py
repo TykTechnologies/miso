@@ -17,6 +17,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 ACCOUNT = "123456789012"
 REGION = "us-east-2"
+LAYOUT = "root-500-v1"
 FILES = ("assets.sha256", "images.lock", "build.sh", "seal.sh", "toolchain.sh",
          "first-boot.sh", "enroll.py", "miso-admit.service", "verify.sh",
          "browser.cjs")
@@ -69,8 +70,30 @@ def validate_host(host, instance):
             and tags.get("MisoOwner") == "validation-only" and not host.get("PublicIpAddress")
             and host["MetadataOptions"]["HttpTokens"] == "required"
             and host["InstanceInitiatedShutdownBehavior"] == "stop"
-            and len(host["BlockDeviceMappings"]) == 1 and host["Architecture"] == "x86_64"):
+            and host.get("HibernationOptions", {}).get("Configured") is False
+            and len(host["BlockDeviceMappings"]) == 1 and host["Architecture"] == "x86_64"
+            and host["BlockDeviceMappings"][0].get("DeviceName") == host.get("RootDeviceName") == "/dev/xvda"):
         raise ValueError("refusing non-disposable, unpinned, public or non-IMDSv2 host")
+
+
+def validate_root(volume):
+    if (volume.get("Encrypted") is not True or volume.get("Size") != 500
+            or volume.get("VolumeType") != "gp3"):
+        raise ValueError("expected an encrypted 500 GiB gp3 builder root")
+
+
+def validate_candidate(info, ami, digest):
+    tags = {item["Key"]: item["Value"] for item in info.get("Tags", [])}
+    disks = info.get("BlockDeviceMappings", [])
+    if (info.get("ImageId") != ami or info.get("Public") is not False
+            or tags.get("MisoDiskLayout") != LAYOUT or tags.get("MisoBuildSha256") != digest
+            or info.get("RootDeviceName") != "/dev/xvda" or len(disks) != 1
+            or disks[0].get("DeviceName") != "/dev/xvda"):
+        raise ValueError("unexpected candidate image or disk layout")
+    root = disks[0].get("Ebs", {})
+    if (root.get("VolumeSize") != 500 or root.get("Encrypted") is not True
+            or root.get("VolumeType") != "gp3" or not root.get("SnapshotId")):
+        raise ValueError("invalid candidate root snapshot")
 
 
 def command(instance, script, deadline=3600):
@@ -154,8 +177,7 @@ def main():
             "--attribute", "instanceInitiatedShutdownBehavior")["InstanceInitiatedShutdownBehavior"]["Value"]
         validate_host(host, instance)
         root = host["BlockDeviceMappings"][0]["Ebs"]["VolumeId"]
-        if not aws("ec2", "describe-volumes", "--volume-ids", root)["Volumes"][0]["Encrypted"]:
-            raise ValueError("builder root volume is unencrypted")
+        validate_root(aws("ec2", "describe-volumes", "--volume-ids", root)["Volumes"][0])
         name = f"miso-dev-{args.version}-{digest[:12]}"
         if aws("ec2", "describe-images", "--owners", "self", "--filters",
                "Name=name,Values=" + name)["Images"]:
@@ -180,7 +202,7 @@ systemd-run --on-active=40s --unit=miso-seal /bin/bash /var/tmp/miso-bake/seal.s
         wait_for_seal(instance, digest, host["LaunchTime"], root)
         tags = [{"Key": k, "Value": v} for k, v in {
             "MisoWorkstation": "image", "MisoImageState": "candidate", "Name": name,
-            "MisoBuildSha256": digest, "MisoBaseAMI": host["ImageId"],
+            "MisoBuildSha256": digest, "MisoBaseAMI": host["ImageId"], "MisoDiskLayout": LAYOUT,
         }.items()]
         specs = [{"ResourceType": t, "Tags": tags} for t in ("image", "snapshot")]
         ami = aws("ec2", "create-image", "--instance-id", instance, "--name", name,
@@ -190,6 +212,7 @@ systemd-run --on-active=40s --unit=miso-seal /bin/bash /var/tmp/miso-bake/seal.s
             time.sleep(15)
             info = aws("ec2", "describe-images", "--owners", "self", "--image-ids", ami)["Images"][0]
             if info["State"] == "available" and not info["Public"]:
+                validate_candidate(info, ami, digest)
                 print(f"Private candidate {ami}. Validate on a synthetic node before promotion.")
                 return
             if info["State"] not in ("pending", "transient"):

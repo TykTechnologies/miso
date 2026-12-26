@@ -3,9 +3,9 @@
 set -euo pipefail
 umask 022
 export PATH=/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
-[[ $(id -u) == 0 && ${MISO_REGION:-} == us-east-2 && ${MISO_DATA_VOLUME_ID:-} =~ ^vol-[a-f0-9]{17}$ ]]
+[[ $(id -u) == 0 && ${MISO_REGION:-} == us-east-2 ]]
 [[ ${MISO_OWNER:-} =~ ^[A-Za-z0-9_-]{4,64}$ && ${MISO_SLOT:-} =~ ^[a-z0-9][a-z0-9-]{0,23}$ ]]
-[[ ${MISO_GENERATION:-} =~ ^[a-z0-9][a-z0-9-]{0,23}$ && $MISO_RESTORE =~ ^(true|false)$ ]]
+[[ ${MISO_GENERATION:-} =~ ^[a-z0-9][a-z0-9-]{0,23}$ ]]
 [[ -e /opt/miso/build.sha256 && ! -e /etc/miso-guest/config.json ]]
 systemctl mask --now sshd.service sshd.socket
 if [[ ${MISO_SYNTHETIC:-false} == true ]]; then
@@ -25,48 +25,27 @@ else
     done
 fi
 
-# CloudFormation attaches after the instance has started. Never assume the
-# Nitro enumeration order. Only format a new, entirely blank target disk.
-serial=${MISO_DATA_VOLUME_ID//-/}
-for _ in {1..180}; do
-    disk=$(lsblk -dn -o PATH,SERIAL | awk -v serial="$serial" '$2==serial {print $1}')
-    [[ -n "$disk" ]] && break
-    sleep 3
+# The AMI carries only verified Docker layers and image records. Keep the
+# source parent private so /data is the only developer-visible path.
+cmp /opt/miso/build.sha256 /var/lib/workstation/seed.sha256
+[[ ! -e /data && ! -L /data ]]
+mkdir /data
+printf '%s\n' '/var/lib/workstation/data /data none bind,nodev,nosuid 0 0' >>/etc/fstab
+mount /data
+[[ ! -e /data/.miso-owner && ! -L /data/.miso-owner ]]
+printf '%s/%s\n' "$MISO_SLOT" "$MISO_OWNER" >/data/.miso-owner
+mountpoint -q /data
+for opt in nodev nosuid; do
+    findmnt -n -o OPTIONS /data | tr ',' '\n' | grep -Fxq "$opt"
 done
-[[ $disk =~ ^/dev/nvme[0-9]+n1$ && -b $disk ]]
-[[ $(lsblk -nr -o NAME "$disk" | wc -l) == 1 ]] && ! findmnt -rn -S "$disk" >/dev/null || exit 1
-if [[ $MISO_RESTORE == true ]]; then
-    [[ $(blkid -s TYPE -o value "$disk") == xfs ]]
-else
-    signatures=$(wipefs --noheadings --output TYPE "$disk")
-    [[ -z $signatures ]]
-    mkfs.xfs -q "$disk"
-fi
-uuid=$(blkid -s UUID -o value "$disk")
-[[ $uuid =~ ^[0-9a-f-]{36}$ ]]
-mkdir -p /data
-mount -o nodev,nosuid "$disk" /data
-if [[ $MISO_RESTORE == true ]]; then
-    [[ -f /data/.miso-owner && ! -L /data/.miso-owner && $(stat -c %u /data/.miso-owner) == 0 ]]
-    [[ $(cat /data/.miso-owner) == "$MISO_SLOT/$MISO_OWNER" ]]
-else
-    printf '%s/%s\n' "$MISO_SLOT" "$MISO_OWNER" >/data/.miso-owner
-fi
-printf 'UUID=%s /data xfs defaults,nodev,nosuid 0 2\n' "$uuid" >>/etc/fstab
+[[ -d /data/docker && ! -L /data/docker ]]
+rm /var/lib/workstation/seed.sha256
 for dir in work cache; do
     [[ ! -L /data/$dir ]]
     install -d -o dev -g dev -m 0700 "/data/$dir"
 done
 ln -sT /data/work /home/dev/work
 ln -sT /data/cache /home/dev/.cache
-[[ ! -L /data/docker ]]
-# A snapshot may contain user-defined containers with restart=always.
-# Quarantine that local cache on restore before any host process starts it.
-if [[ $MISO_RESTORE == true && -e /data/docker ]]; then
-    [[ ! -e /data/docker.old-$MISO_GENERATION && ! -L /data/docker.old-$MISO_GENERATION ]]
-    mv -T /data/docker "/data/docker.old-$MISO_GENERATION"
-fi
-install -d -m0700 /data/docker
 mkdir -p /etc/docker /etc/systemd/system/{docker,sshd}.service.d
 printf '%s\n' '[Unit]' 'RequiresMountsFor=/data' 'Wants=network-online.target' 'After=network-online.target miso-guest.service' 'ConditionPathExists=/etc/miso-guest/config.json' >/etc/systemd/system/sshd.service.d/10-miso.conf
 # Docker's ip applies to the default bridge only. Compose creates its own bridges.
@@ -76,9 +55,8 @@ printf '%s\n' '[Unit]' 'RequiresMountsFor=/data' >/etc/systemd/system/docker.ser
 systemctl daemon-reload
 systemctl enable --now docker.service
 loginctl enable-linger dev
-sha256sum --check /opt/miso/dependencies.sha256
-docker load -q </opt/miso/dependencies.tar.gz
-miso-verify containers
+# Full application tests run on the builder and independent trial boot.
+miso-verify images
 
 if [[ ${MISO_SYNTHETIC:-false} == true ]]; then
     echo "MISO_BENCHMARK_READY" >/dev/console

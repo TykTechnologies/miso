@@ -34,10 +34,18 @@ case ${1:-} in
         probe --version
         visor --version
         ;;
-    containers)
-        while read -r ref; do
-            docker image inspect "${ref%@*}" --format '{{.Id}} {{.Architecture}}'
-        done </opt/miso/images.lock
+    images|containers)
+        names=()
+        while read -r ref; do names+=("${ref%@*}"); done </opt/miso/images.lock
+        [[ ${#names[@]} -gt 0 && -s /opt/miso/image-ids ]]
+        docker image inspect --format '{{.Id}} {{.Architecture}}' "${names[@]}" | cmp /opt/miso/image-ids -
+        if [[ $1 == images ]]; then
+            [[ $(docker info --format '{{.Driver}} {{.DockerRootDir}}') == 'overlay2 /data/docker' ]]
+            containers=$(docker ps -aq)
+            volumes=$(docker volume ls -q)
+            [[ -z $containers && -z $volumes ]]
+            exit 0
+        fi
         docker run --rm --pull=never --network=none redis:7-alpine redis-server --version
         docker run --rm --pull=never --network=none postgres:15-alpine postgres --version
         docker run --rm --pull=never --network=none mongo:6.0 mongod --version
@@ -57,5 +65,5 @@ case ${1:-} in
         swapon --show
         test -f /swap
         ;;
-    *) echo "Usage: miso-verify tools|containers|assigned" >&2; exit 2 ;;
+    *) echo "Usage: miso-verify tools|images|containers|assigned" >&2; exit 2 ;;
 esac

@@ -48,7 +48,7 @@ class Network(unittest.TestCase):
         )
         self.ec2.describe_instances.return_value = {"Reservations": [{"Instances": self.nodes}]}
         self.ec2.describe_volumes.return_value = {
-            "Volumes": [{"Throughput": 125, "Size": 128, "VolumeType": "gp3"}]
+            "Volumes": [{"Throughput": 125, "Size": 500, "VolumeType": "gp3"}]
         }
         self.subnets = [
             {

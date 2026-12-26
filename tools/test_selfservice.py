@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import enroll
 import pilot
 import selfservice as worker
+import team_templates
 
 
 class ProvisionerTest(unittest.TestCase):
@@ -100,8 +101,12 @@ class ProvisionerTest(unittest.TestCase):
                 {
                     "Public": False,
                     "State": "available",
+                    "RootDeviceName": "/dev/xvda",
+                    "BlockDeviceMappings": [{"DeviceName": "/dev/xvda", "Ebs": {
+                        "Encrypted": True, "VolumeSize": 500, "VolumeType": "gp3", "SnapshotId": "snap-test",
+                    }}],
                     "Tags": pilot.tags(
-                        {"MisoWorkstation": "image", "MisoImageState": "tested"}
+                        {"MisoWorkstation": "image", "MisoImageState": "tested", "MisoDiskLayout": "root-500-v1"}
                     ),
                 }
             ]
@@ -199,7 +204,15 @@ class ProvisionerTest(unittest.TestCase):
         return self.controller, {}
 
     def process(self):
-        worker.run(self.root, self.requests, self.ready)
+        worker.run(self.root, self.requests, self.ready, limits=getattr(self, "pilot_limits", worker.Limits()))
+
+    def test_old_image_cannot_launch_without_a_data_volume(self):
+        image = self.ec2.describe_images.return_value["Images"][0]
+        image["BlockDeviceMappings"][0]["Ebs"]["VolumeSize"] = 128
+        with self.assertRaisesRegex(ValueError, "single-disk"):
+            self.process()
+        self.sm.create_secret.assert_not_called()
+        self.cf.create_stack.assert_not_called()
 
     def test_end_to_end_and_repeated_polls(self):
         before = os.umask(0o077)
@@ -232,31 +245,31 @@ class ProvisionerTest(unittest.TestCase):
 
     def test_queue_budget_retry_and_out_of_order_admissions(self):
         # One fixed guest plus nineteen on demand. No real AWS endpoints.
-        limits = worker.Limits(20, 6600)
+        limits = worker.Limits(20, 7300)
         pool = [
             {"Slot": f"pilot{i:02}", "Generation": "g1", "IP": f"10.90.40.{131 + i}"}
             for i in range(2, 21)
         ]
-        cfg = dict(self.cfg, pool=pool, monthly_cap_usd=6600)
+        cfg = dict(self.cfg, pool=pool, monthly_cap_usd=7300)
         self.policy.write_text(json.dumps(cfg))
         (self.root / "config_json").write_text(
             json.dumps(dict(self.base, Enrollment={"Pool": pool}))
         )
         for invalid in (
             worker.Limits(),
-            worker.Limits(19, 6600),
-            worker.Limits(20, 6599),
-            worker.Limits(21, 6600),
-            worker.Limits(20, 6601),
+            worker.Limits(19, 7300),
+            worker.Limits(20, 7299),
+            worker.Limits(21, 7300),
+            worker.Limits(20, 7301),
         ):
             with self.assertRaises(ValueError):
                 worker.run(self.root, self.requests, self.ready, limits=invalid)
         self.sts.get_caller_identity.assert_not_called()
-        # $6166 shared reserve + $368 retained VPC + $66 overhead = $6600.
-        self.policy.write_text(json.dumps(dict(cfg, worker_exchange_monthly_usd=67)))
+        # $6486 shared reserve + $368 retained VPC + $446 overhead = $7300.
+        self.policy.write_text(json.dumps(dict(cfg, worker_exchange_monthly_usd=447)))
         with self.assertRaisesRegex(ValueError, "budget"):
             worker.policy(self.root, limits)
-        cfg["worker_exchange_monthly_usd"] = 66
+        cfg["worker_exchange_monthly_usd"] = 446
         self.policy.write_text(json.dumps(cfg))
         for i, entry in enumerate(pool[1:], 3):
             mac = self.root / f"device{i}"
@@ -504,7 +517,9 @@ class ProvisionerTest(unittest.TestCase):
                 "Pool": [enroll.FIRST_SLOT],
             },
         }
+        self.pilot_limits = worker.Limits(5, 765)
         self.cfg.update(
+            monthly_cap_usd=765,
             pool=[enroll.FIRST_SLOT],
             controller_generation="misoc1",
             worker_exchange_monthly_usd=15,
@@ -597,7 +612,7 @@ class ProvisionerTest(unittest.TestCase):
                     self.process()
         for change in (
             {"worker_exchange_monthly_usd": 14},
-            {"monthly_cap_usd": 745},
+            {"monthly_cap_usd": 761},
             {"worker_exchange_monthly_usd": 20},
             {"controller_generation": "c1"},
             {"pool": []},
@@ -605,7 +620,7 @@ class ProvisionerTest(unittest.TestCase):
         ):
             worker.publish(self.policy, dict(self.cfg, **change), replace=True)
             with self.assertRaises(ValueError):
-                worker.policy(self.root)
+                worker.policy(self.root, self.pilot_limits)
         for change in (
             {"Pilot": {"Login": "pilot@example.org", "UserID": 2, "Node": "changed"}},
             {"Pool": []},
@@ -666,9 +681,16 @@ class ProvisionerTest(unittest.TestCase):
 
     def setup_team(self):
         self.enterContext(worker.team())
+        self.has_marker = self.enterContext(
+            patch.object(pilot, "console_has", return_value=True)
+        )
+        # The role binding itself is exercised in test_team_templates. Keep
+        # the real submit path and checkpoint active in either operator mode.
+        self.iam = Mock()
+        self.bind = self.enterContext(patch.object(team_templates, "bind_profile"))
         self.req.unlink()
         self.lease.unlink()
-        self.limits = worker.Limits(20, 6600)
+        self.limits = worker.Limits(20, 7300)
         self.base.update(
             ControllerIP="10.90.41.37",
             Seats=[],
@@ -677,7 +699,7 @@ class ProvisionerTest(unittest.TestCase):
         self.cfg.update(
             controller_generation="teamc1",
             pool=enroll.TEAM_POOL,
-            monthly_cap_usd=6600,
+            monthly_cap_usd=7300,
             worker_exchange_monthly_usd=65,
         )
         worker.publish(self.policy, self.cfg, replace=True)
@@ -734,9 +756,11 @@ class ProvisionerTest(unittest.TestCase):
 
         def connect(service, credentials=None):
             if credentials == {"test": True}:
-                return {"cloudformation": self.writer, "secretsmanager": self.secrets}[
-                    service
-                ]
+                return {
+                    "cloudformation": self.writer,
+                    "secretsmanager": self.secrets,
+                    "iam": self.iam,
+                }[service]
             self.assertIsNone(credentials)
             return {"cloudformation": self.cf, "sts": self.sts, "ec2": self.ec2}[
                 service
@@ -778,7 +802,8 @@ class ProvisionerTest(unittest.TestCase):
             self.assertEqual(worker.retained_instances(), {})
             self.occupied.clear()
             self.team_request(2)
-            self.run_team()
+            for _ in range(3):  # submit, close, admit
+                self.run_team()
             self.assertTrue((self.ready / "miso02.json").exists())
             self.writer.create_stack.assert_called_once()
             self.disks.assert_not_called()
@@ -794,7 +819,8 @@ class ProvisionerTest(unittest.TestCase):
         for i in range(2, 22):
             slot = f"miso{i:02}"
             self.team_request(i)
-            self.run_team()
+            for _ in range(3):
+                self.run_team()
             seat = enroll.read_object(self.ready / (slot + ".json"))["seat"]
             self.assertEqual(seat["Instance"], self.instances[1])
             self.occupied.append(
@@ -856,7 +882,7 @@ class ProvisionerTest(unittest.TestCase):
             {"pool": []},
             {"controller_generation": "misoc1"},
             {"worker_exchange_monthly_usd": 64},
-            {"worker_exchange_monthly_usd": 82},
+            {"worker_exchange_monthly_usd": 462},
         ):
             worker.publish(self.policy, dict(self.cfg, **change), replace=True)
             with self.assertRaises(ValueError):
@@ -881,3 +907,218 @@ class ProvisionerTest(unittest.TestCase):
             with patch.dict(self.occupied[1], change), self.assertRaises(ValueError):
                 self.run_team()
         self.sts.assume_role.assert_not_called()
+
+    def setup_parallel(self):
+        self.setup_team()
+        self.enterContext(
+            patch.object(pilot, "wait", side_effect=AssertionError("blocking poll"))
+        )
+        self.hosts = {}
+
+        def create(**args):
+            self.create(**args)
+            params = {p["ParameterKey"]: p["ParameterValue"] for p in args["Parameters"]}
+            slot = params["Slot"]
+            host = {
+                "ImageId": params["ImageId"],
+                "PrivateIpAddress": pilot.PREFIX + "." + params["HostOctet"],
+                "InstanceType": "m6a.2xlarge",
+                "InstanceId": f"i-{int(slot[4:]):017x}",
+                "Tags": pilot.tags({
+                    "Project": pilot.PROJECT,
+                    "MisoOwner": params["Owner"],
+                    "MisoSlot": slot,
+                    "MisoGeneration": "g1",
+                    "MisoWorkstation": "managed",
+                    "aws:cloudformation:stack-id": slot,
+                }),
+            }
+            self.hosts[slot] = host
+            self.guest.update(
+                StackId=slot, StackStatus="CREATE_IN_PROGRESS", RoleARN=args["RoleARN"]
+            )
+            self.stacks[slot] = self.guest
+            return {"StackId": slot}
+
+        def generation(seat):
+            slot = seat["Slot"]
+            stack = self.stacks[slot]
+            params = {p["ParameterKey"]: p["ParameterValue"] for p in stack["Parameters"]}
+            return stack, params, self.hosts[slot]
+
+        self.writer.create_stack.side_effect = create
+        pilot.check_generation.side_effect = generation
+
+    def test_team_parallel_cap_and_out_of_order_admission(self):
+        self.setup_parallel()
+        for i in range(2, 6):
+            self.team_request(i)
+        self.run_team()
+        self.assertEqual(set(self.hosts), {"miso02", "miso03", "miso04"})
+        self.assertEqual(len(list(self.root.glob("pending-*"))), 3)
+        self.run_team()
+        self.assertEqual(self.writer.create_stack.call_count, 3)
+        self.assertEqual(list(self.ready.iterdir()), [])
+        # Slow first slot, third guest visible but still creating. An
+        # interrupted client must not prevent closure of the second slot.
+        self.occupied.extend([self.hosts["miso03"], self.hosts["miso04"]])
+        self.stacks["miso03"]["StackStatus"] = "CREATE_COMPLETE"
+        (self.requests / "miso03.lease").unlink()
+        self.run_team()
+        self.writer.update_stack.assert_called_once()
+        self.assertEqual(list(self.ready.iterdir()), [])
+        self.stacks["miso03"]["StackStatus"] = "UPDATE_IN_PROGRESS"
+        self.run_team()
+        self.assertEqual(list(self.ready.iterdir()), [])
+        self.stacks["miso03"]["StackStatus"] = "UPDATE_COMPLETE"
+        self.has_marker.return_value = False
+        self.run_team()
+        self.assertEqual(list(self.ready.iterdir()), [])
+        self.has_marker.return_value = True
+        self.run_team()
+        self.assertEqual(self.writer.create_stack.call_count, 4)
+        self.assertTrue((self.root / "pending-miso05").is_dir())
+        self.assertEqual([p.name for p in self.ready.iterdir()], ["miso03.json"])
+        for slot in ("miso02", "miso04", "miso05"):
+            self.stacks[slot]["StackStatus"] = "CREATE_COMPLETE"
+        self.run_team()
+        self.run_team()
+        self.run_team()
+        self.assertEqual(self.writer.update_stack.call_count, 4)
+        self.assertEqual(self.writer.create_stack.call_count, 4)
+        self.assertEqual(list(self.root.glob("pending-*")), [])
+        self.assertEqual(len(list(self.ready.glob("*.json"))), 4)
+        for slot, host in self.hosts.items():
+            seat = enroll.read_object(self.ready / (slot + ".json"))["seat"]
+            self.assertEqual(seat["Instance"], host["InstanceId"])
+            self.assertEqual(seat["Slot"], slot)
+
+    def test_pending_identity_and_inventory_reserved_before_admission(self):
+        self.setup_parallel()
+        first = self.team_request(2)
+        self.run_team()
+        second = self.team_request(3)
+        path = self.requests / "miso03.json"
+        for key in ("UserID", "Node", "Login", "Owner"):
+            changed = dict(second["seat"], **{key: first["seat"][key]})
+            worker.publish(path, dict(second, seat=changed), replace=True)
+            with self.assertRaisesRegex(ValueError, "already assigned"):
+                self.run_team()
+        worker.publish(path, dict(second, device=first["device"]), replace=True)
+        with self.assertRaisesRegex(ValueError, "already assigned"):
+            self.run_team()
+        worker.publish(path, second, replace=True)
+        host = self.hosts["miso02"]
+        self.occupied.append(host)
+        for change in (
+            {"ImageId": "wrong"},
+            {"PrivateIpAddress": "10.90.41.141"},
+            {"PublicIpAddress": "192.0.2.1"},
+            {"InstanceType": "m6a.8xlarge"},
+            {"Tags": pilot.tags({"aws:cloudformation:stack-id": "miso02"})},
+            {"Tags": pilot.tags({"aws:cloudformation:stack-id": "different"})},
+        ):
+            with patch.dict(host, change), self.assertRaises(ValueError):
+                self.run_team()
+        self.occupied.append(host.copy())
+        with self.assertRaisesRegex(ValueError, "capacity"):
+            self.run_team()
+        self.writer.create_stack.assert_called_once()
+
+    def test_pending_timeout_closes_even_when_another_recovery_fails(self):
+        self.setup_parallel()
+        for i in (2, 3):
+            self.team_request(i)
+        self.run_team()
+        self.has_marker.return_value = False
+        for slot in ("miso02", "miso03"):
+            self.stacks[slot]["StackStatus"] = "CREATE_COMPLETE"
+            (self.requests / (slot + ".lease")).unlink()
+        self.run_team()
+        self.writer.update_stack.assert_not_called()
+        # Restart before either boot finishes. Do not reset the deadline or
+        # send another CreateStack even if the stack receipt was interrupted.
+        (self.root / "pending-miso03" / "stack").unlink()
+        with patch.object(worker.time, "time", return_value=time.time() + 650):
+            with self.assertRaises(TimeoutError):
+                self.run_team()
+        self.assertEqual(self.writer.update_stack.call_count, 2)
+        self.assertEqual(self.writer.create_stack.call_count, 2)
+        self.assertEqual(len(list(self.ready.glob("*.error"))), 2)
+        self.assertEqual(list(self.ready.glob("*.json")), [])
+        self.assertEqual(
+            worker.read_message(self.root / "pending-miso03" / "stack"), "miso03"
+        )
+
+    def test_parallel_create_response_lost_rebinds_without_relaunch(self):
+        self.setup_parallel()
+        self.team_request(2)
+        self.team_request(3)
+        create = self.writer.create_stack.side_effect
+
+        def lost_response(**args):
+            create(**args)
+            raise TimeoutError("response lost after AWS accepted CreateStack")
+
+        self.writer.create_stack.side_effect = lost_response
+        with self.assertRaisesRegex(TimeoutError, "response lost"):
+            self.run_team()
+        work = self.root / "pending-miso02"
+        self.assertFalse((work / "stack").exists())
+        self.writer.create_stack.side_effect = create
+        (self.requests / "miso02.lease").unlink()
+        self.run_team()
+        self.writer.create_stack.assert_called_once()
+        self.assertFalse((self.ready / "miso03.error").exists())
+        stack = self.stacks["miso02"]
+        stack["StackStatus"] = "CREATE_COMPLETE"
+        secret = next(p for p in stack["Parameters"]
+                      if p["ParameterKey"] == "EnrollmentSecretArn")
+        with patch.dict(secret, ParameterValue="different"):
+            with self.assertRaisesRegex(ValueError, "unexpected guest stack"):
+                self.run_team()
+        self.writer.update_stack.assert_not_called()
+        self.assertFalse((work / "stack").exists())
+        self.occupied.append(self.hosts["miso02"])
+        self.run_team()
+        self.assertEqual(worker.read_message(work / "stack"), "miso02")
+        self.assertEqual(self.writer.create_stack.call_count, 2)
+        self.assertEqual(set(self.hosts), {"miso02", "miso03"})
+        self.run_team()
+        self.assertTrue((self.ready / "miso02.json").exists())
+        self.assertFalse((self.ready / "miso03.json").exists())
+        self.writer.update_stack.assert_called_once()
+
+    @patch.object(team_templates, "PRECREATE_PROFILES", True)
+    def test_profile_binding_rechecks_lease_before_stack_creation(self):
+        self.setup_team()
+        request = self.team_request(2)
+        self.bind.side_effect = lambda *_: (self.requests / "miso02.lease").unlink()
+        with self.assertRaisesRegex(ValueError, "authorization expired"):
+            self.run_team()
+        self.bind.assert_called_once_with(
+            self.iam, "miso02", request["seat"]["Owner"], "test-only-arn"
+        )
+        self.assertTrue((self.root / "pending-miso02" / "bound").exists())
+        self.writer.create_stack.assert_not_called()
+
+    def test_stalled_stack_stops_new_launches_but_not_sibling_closure(self):
+        self.setup_parallel()
+        self.team_request(2)
+        self.team_request(3)
+        self.run_team()
+        self.run_team()  # both CREATE clocks have started
+        self.team_request(4)
+        self.stacks["miso03"]["StackStatus"] = "CREATE_COMPLETE"
+        with patch.object(worker.time, "time", return_value=time.time() + 605):
+            worker.publish(self.requests / "miso04.lease", int(time.time()), replace=True)
+            with self.assertRaisesRegex(TimeoutError, "CREATE"):
+                self.run_team()
+            self.assertEqual(self.writer.create_stack.call_count, 2)
+            self.writer.update_stack.assert_called_once()
+            self.assertTrue((self.root / "pending-miso02").is_dir())
+            self.assertTrue((self.ready / "miso02.error").exists())
+            with self.assertRaisesRegex(TimeoutError, "CREATE"):
+                self.run_team()
+            self.assertTrue((self.ready / "miso03.json").exists())
+            self.assertEqual(self.writer.create_stack.call_count, 2)

@@ -59,7 +59,7 @@ func (p Profile) validateSite() error {
 
 var (
 	resourceName = regexp.MustCompile(`\bmiso-(controller|guest|admit|bake|bench|dev-|enroll\b|first-boot|guard|listen|owner|seal|trial-|validation|verify|workstation)`)
-	tagName      = regexp.MustCompile(`\bMiso(Slot|Generation|Workstation|ImageState|Owner|BootstrapSuffix|/Workstations|BaseAMI|BuildSha|SourceVolume|" \+ (?:k|name)| workstation| developer workstation|-Workstations-Pilot)`)
+	tagName      = regexp.MustCompile(`\bMiso(DiskLayout|Slot|Generation|Workstation|ImageState|Owner|BootstrapSuffix|/Workstations|BaseAMI|BuildSha|SourceVolume|" \+ (?:k|name)| workstation| developer workstation|-Workstations-Pilot)`)
 	envName      = regexp.MustCompile(`\bMISO_([A-Z0-9_]+)`)
 )
 
@@ -78,6 +78,10 @@ func (p Profile) renderSite(rel, s string) (string, error) {
 	case "infra/aws/workstation.yaml":
 		if p.AccountLabel != "" {
 			set("in the designated AWS account.", "in "+p.AccountLabel+".")
+		}
+	case "tools/team_templates.py":
+		if p.PrecreateProfiles {
+			set("PRECREATE_PROFILES = False", "PRECREATE_PROFILES = True")
 		}
 	case "tools/team_infra.py":
 		if p.BrontoEU {

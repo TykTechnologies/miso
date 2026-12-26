@@ -363,8 +363,12 @@ class ControllerTest(unittest.TestCase):
                 {
                     "Public": False,
                     "State": "available",
+                    "RootDeviceName": "/dev/xvda",
+                    "BlockDeviceMappings": [{"DeviceName": "/dev/xvda", "Ebs": {
+                        "Encrypted": True, "VolumeSize": 500, "VolumeType": "gp3", "SnapshotId": "snap-test",
+                    }}],
                     "Tags": pilot.tags(
-                        {"MisoWorkstation": "image", "MisoImageState": "tested"}
+                        {"MisoWorkstation": "image", "MisoImageState": "tested", "MisoDiskLayout": "root-500-v1"}
                     ),
                 }
             ]
@@ -600,6 +604,20 @@ class ControllerTest(unittest.TestCase):
                     patch.dict(record, change),
                     self.assertRaises(ValueError),
                 ):
+                    pilot.verify_guest(seat)
+            guest["Outputs"] = [o for o in guest["Outputs"] if o["OutputKey"] != "DataVolumeId"]
+            guest["Parameters"].append({"ParameterKey": "RootThroughput", "ParameterValue": "125"})
+            (mapping, _) = self.managed["BlockDeviceMappings"]
+            self.managed["BlockDeviceMappings"] = [mapping]
+            mapping["Ebs"]["DeleteOnTermination"] = False
+            data["Attachments"][0]["DeleteOnTermination"] = False
+            disk = dict(data, VolumeId="root", Size=500, VolumeType="gp3", Iops=3000, Throughput=125)
+            self.ec2.describe_volumes.return_value = {"Volumes": [disk]}
+            pilot.verify_guest(seat)
+            for record, change in [(mapping["Ebs"], {"DeleteOnTermination": True}),
+                                   (disk, {"Encrypted": False}), (disk, {"Size": 128}),
+                                   (disk, {"Throughput": 500}), (disk, {"Iops": 6000})]:
+                with patch.dict(record, change), self.assertRaises(ValueError):
                     pilot.verify_guest(seat)
         self.cf.update_stack.assert_not_called()
 

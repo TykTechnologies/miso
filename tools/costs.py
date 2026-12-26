@@ -5,14 +5,16 @@ from argparse import ArgumentParser
 PROFILE = {"standard": 0.3456, "memory": 0.5292, "large": 0.6912}
 
 
-def estimate(n, hours, rate=PROFILE["standard"], throughput=125, gb=50):
+def estimate(n, hours, rate=PROFILE["standard"], throughput=125, gb=50, *, retained=0):
     # 1 NAT + its public IPv4, controller, guard, their root disks, dashboard.
     # Reserve $5 for DNS, AMI and short-lived bootstrap overhead.
     shared = 730 * (0.045 + 0.005 + 0.0208 + 0.0104) + 48 * 0.08 + 3 + 5
     # Metric upper estimate before free tier, one API call per minute.
-    per = hours * rate + 300 * 0.08 + (throughput - 125) * 0.04
+    if not 0 <= retained <= n:
+        raise ValueError("invalid retained seat count")
+    per = hours * rate + 500 * 0.08 + (throughput - 125) * 0.04
     per += 11 * 0.30 + 730 * 60 * 0.00001 + gb * 0.045 + 50 * 0.05
-    return n * per + shared
+    return n * per + shared - retained * (500 - 300) * 0.08
 
 
 if __name__ == "__main__":

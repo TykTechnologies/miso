@@ -143,7 +143,10 @@ class Limits:
     monthly_usd: int = 750
 
 
-TEAM_LIMITS = Limits(len(enroll.TEAM_POOL), 6600)
+# CloudFormation launches overlap, but one writer owns the fleet lock, the
+# inventory check and every durable checkpoint. No shared concurrent SDK calls.
+TEAM_PARALLELISM = 3
+TEAM_LIMITS = Limits(len(enroll.TEAM_POOL), 7300)
 
 
 def retained_instances():
@@ -188,7 +191,8 @@ def policy(root, limits=Limits()):
         )
         base.pop("Enrollment")
     elif pilot.isolated():
-        require(limits == Limits(), "isolated pilot limits are fixed")
+        require(limits.seats == Limits.seats and limits.monthly_usd <= TEAM_LIMITS.monthly_usd,
+                "isolated pilot limits exceeded")
         enroll.validate_config(base)
         require(
             "Enrollment" in base
@@ -263,8 +267,8 @@ def policy(root, limits=Limits()):
         # An older standalone pilot has its own NAT, guard and controller.
         in_vpc = len(slots) + int(ISOLATED_INSTANCE in retained)
         reserve = math.ceil(
-            costs.estimate(in_vpc, 744, throughput=125)
-            + (costs.estimate(1, 744, throughput=250) if ORIGINAL_INSTANCE in retained else 0)
+            costs.estimate(in_vpc, 744, throughput=125, retained=int(ISOLATED_INSTANCE in retained))
+            + (costs.estimate(1, 744, throughput=250, retained=1) if ORIGINAL_INSTANCE in retained else 0)
         )
     elif pilot.isolated():
         reserve = math.ceil(costs.estimate(1, 744, rate=rate, throughput=125) + 2)
@@ -275,7 +279,7 @@ def policy(root, limits=Limits()):
     if not enroll.TEAM and ORIGINAL_INSTANCE is not None and (
         pilot.isolated() or limits.monthly_usd > Limits.monthly_usd
     ):
-        reserve += math.ceil(costs.estimate(1, 744, throughput=250) + 2)
+        reserve += math.ceil(costs.estimate(1, 744, throughput=250, retained=1) + 2)
     cap = cfg["monthly_cap_usd"]
     overhead = cfg["worker_exchange_monthly_usd"]
     require(
@@ -350,6 +354,30 @@ def settled(name):
     return st
 
 
+def team_progress(work, stage):
+    # A durable start timestamp gives useful elapsed times across restarts.
+    elapsed = max(0, int(time.time() - (work / "reservation").stat().st_mtime))
+    print("Team launch", work.name.removeprefix("pending-"), stage, elapsed, "s", flush=True)
+
+
+def check_deadline(work, phase, seconds):
+    # Preserve wait budgets across polls and restarts. A stalled stack must
+    # be reconciled before the next launch, never discarded or resubmitted.
+    deadline = work / phase
+    if not deadline.exists():
+        publish(deadline, int(time.time()) + seconds)
+        team_progress(work, "waiting for " + phase)
+    if time.time() >= read_message(deadline):
+        raise TimeoutError(f"timed out waiting for {phase}")
+
+
+def marker_ready(work, instance, marker):
+    if pilot.console_has(instance, marker):
+        return True
+    check_deadline(work, marker, 640)
+    return False
+
+
 def admit(work, cfg):
     seat = enroll.read_object(work / "seat.json")
     if enroll.TEAM:
@@ -364,7 +392,17 @@ def admit(work, cfg):
     # only by matching this launch's unique secret ARN and all seat fields.
     stack_id = work / "stack"
     name = f"{pilot.PROJECT}-{seat['Slot']}-{seat['Generation']}"
-    st = settled(json.loads(stack_id.read_bytes()) if stack_id.exists() else name)
+    stack_ref = json.loads(stack_id.read_bytes()) if stack_id.exists() else name
+    asynchronous = enroll.TEAM and work.name != "pending"
+    if asynchronous:
+        st = pilot.stack(stack_ref)
+        if st["StackStatus"].endswith("_IN_PROGRESS"):
+            phase = st["StackStatus"].split("_", 1)[0]
+            require(phase in ("CREATE", "UPDATE"), "unexpected stack operation")
+            check_deadline(work, phase, 600)
+            return None
+    else:
+        st = settled(stack_ref)
     current, params, host = pilot.check_generation(seat)
     require(
         st["StackId"] == current["StackId"]
@@ -374,7 +412,7 @@ def admit(work, cfg):
         and params["ImageId"] == cfg["image"]
         and params["PerimeterStack"] == pilot.PERIMETER
         and params["RootThroughput"] == "125"
-        and not params["RestoreSnapshot"]
+        and not params.get("RestoreSnapshot", "")
         and host["ImageId"] == cfg["image"]
         and host["InstanceType"] == "m6a.2xlarge",
         "unexpected guest stack",
@@ -382,18 +420,32 @@ def admit(work, cfg):
     if not stack_id.exists():
         publish(stack_id, st["StackId"])
     seat["Instance"] = host["InstanceId"]
-    try:
-        if params["Enrollment"] == "open":
-            pilot.check_console(seat["Instance"], "MISO_ENROLLED")
-    finally:
-        # Do not leave bootstrap access open after timeout or interruption.
-        if params["Enrollment"] == "open":
-            pilot.close(
-                st,
-                urls=pilot.team_templates(work.parent, seat["Slot"]),
-                Enrollment="closed",
-            )
-    pilot.check_console(seat["Instance"], "MISO_SSH_ADMITTED")
+    if params["Enrollment"] == "open":
+        # A normal pending poll is the sole case where we may leave the
+        # grant open. Any error, timeout or interruption initiates closure.
+        waiting = False
+        try:
+            if asynchronous:
+                waiting = not marker_ready(work, seat["Instance"], "MISO_ENROLLED")
+            else:
+                pilot.check_console(seat["Instance"], "MISO_ENROLLED")
+        finally:
+            if not waiting:
+                pilot.close(
+                    st,
+                    urls=pilot.team_templates(work.parent, seat["Slot"]),
+                    Enrollment="closed",
+                    **({"defer_wait": True} if asynchronous else {}),
+                )
+        if asynchronous:
+            if not waiting:
+                team_progress(work, "grant closure submitted")
+            return None  # wait for CloudFormation to confirm the update
+    if asynchronous:
+        if not marker_ready(work, seat["Instance"], "MISO_SSH_ADMITTED"):
+            return None
+    else:
+        pilot.check_console(seat["Instance"], "MISO_SSH_ADMITTED")
     pilot.verify_guest(seat)
     return seat
 
@@ -417,6 +469,8 @@ def reconcile(root, requests, ready, work, cfg, base):
             "isolated journal mismatch",
         )
     seat = admit(work, original["policy"])
+    if seat is None:
+        return
     require(
         original["policy"] == cfg
         and original["base"] == base
@@ -464,6 +518,8 @@ def reconcile(root, requests, ready, work, cfg, base):
         require(result == enroll.read_object(receipt), "conflicting receipt")
     else:
         publish(receipt, result, shared=True)
+    if enroll.TEAM and work.name != "pending":
+        team_progress(work, "verified")
     # A failure after publishing rechecks the exact stack and receipt. Never
     # create another generation for the same request.
     os.rename(work, root / "finished")
@@ -484,14 +540,98 @@ def report_failure(ready, slot):
         raise
 
 
+def advance_pending(root, requests, ready, cfg, base):
+    """Poll each team journal once, even if another slot failed."""
+    journals = {item["Slot"]: root / ("pending-" + item["Slot"]) for item in cfg["pool"]}
+    pending = set(root.glob("pending-*"))
+    if not pending:
+        return {}
+    aws()
+    errors = []
+    for slot, work in journals.items():
+        if work not in pending:
+            continue
+        try:
+            with report_failure(ready, slot):
+                require(
+                    enroll.read_object(work / "seat.json")["Slot"] == slot,
+                    "pending slot mismatch",
+                )
+                reconcile(root, requests, ready, work, cfg, base)
+        except Exception as exc:
+            # A failed pass must not starve grant closure on another stack.
+            errors.append(exc)
+    if errors:
+        raise errors[0]
+    require(
+        pending <= set(journals.values()) and len(pending) <= TEAM_PARALLELISM,
+        "unexpected pending inventory",
+    )
+    return {slot: path for slot, path in journals.items() if path.exists()}
+
+
+def pending_assignments(pending, requests, cfg, base, pins, existing):
+    """Reserve identities before EC2 can expose a new instance in inventory."""
+    reserved = {}
+    for slot, work in pending.items():
+        record = enroll.read_object(work / "reservation")
+        seat = enroll.read_object(work / "seat.json")
+        request = read_message(requests / (slot + ".json"))
+        approval = next(item for item in cfg["pool"] if item["Slot"] == slot)
+        validate_request(request, approval, cfg, existing + list(reserved.values()))
+        require(
+            record == {"request": request, "policy": cfg, "base": base, "pins": pins}
+            and request["seat"].items() <= seat.items()
+            and seat["DeviceSHA256"] == enroll.fingerprint(
+                enroll.device_pin(request["device"]["client_cert_pem"])
+            ),
+            "pending assignment changed",
+        )
+        reserved[read_message(work / "stack")] = seat
+    require(len(reserved) == len(pending), "duplicate pending stack")
+    return reserved
+
+
+def stable_inventory(hosts, reserved, cfg):
+    # During CREATE the stack can have no instance yet. Allow at most one
+    # host matching the exact submitted stack and slot. No wildcard exclusions.
+    remaining = reserved.copy()
+    stable = []
+    for host in hosts:
+        tags = {t["Key"]: t["Value"] for t in host["Tags"]}
+        seat = remaining.pop(tags.get("aws:cloudformation:stack-id"), None)
+        if seat is None:
+            stable.append(host)
+            continue
+        require(
+            tags.get("Project") == pilot.PROJECT
+            and tags.get("MisoWorkstation") == "managed"
+            and all(
+                tags.get("Miso" + k) == seat[k] for k in ("Owner", "Slot", "Generation")
+            )
+            and host["PrivateIpAddress"] == seat["IP"]
+            and not host.get("PublicIpAddress")
+            and host["ImageId"] == cfg["image"]
+            and host["InstanceType"] == "m6a.2xlarge",
+            "unexpected pending guest",
+        )
+    return stable
+
+
 def provision(root, requests, ready, limits):
     cfg, base = policy(root, limits)
     work = root / "pending"
     if (root / "finished").exists():
         shutil.rmtree(root / "finished")
     if work.exists():
+        # Complete a single-slot journal from the previous worker first.
         aws()
         reconcile(root, requests, ready, work, cfg, base)
+        return
+    pending = advance_pending(root, requests, ready, cfg, base) if enroll.TEAM else {}
+    if any(not (work / "stack").exists() for work in pending.values()):
+        # A lost CreateStack response is ambiguous until admit() has matched
+        # the stack identity and secret. Never fail an unrelated caller for it.
         return
     require(
         {p.stem for p in requests.glob("*.json")}
@@ -507,26 +647,33 @@ def provision(root, requests, ready, limits):
             seat = enroll.read_object(receipt)["seat"]
             require(item.items() <= seat.items(), "unexpected ready assignment")
             existing.append(seat)
-        elif (requests / (slot + ".json")).exists() and fresh(
+        elif slot not in pending and (requests / (slot + ".json")).exists() and fresh(
             requests / (slot + ".lease")
         ):
             available.append(item)
     if not available:
         return
     enroll.validate_config(dict(base, Seats=existing))
-    # Deprioritize a recently failed request. Never pass an unresolved
-    # launch journal: the existing recovery path above owns it exclusively.
-    item = min(available, key=lambda a: fresh(ready / (a["Slot"] + ".error")))
-    with report_failure(ready, item["Slot"]):
-        launch(root, requests, ready, work, cfg, base, existing, item, limits)
+    available.sort(key=lambda a: fresh(ready / (a["Slot"] + ".error")))
+    capacity = TEAM_PARALLELISM - len(pending) if enroll.TEAM else 1
+    for item in available[:capacity]:
+        slot = item["Slot"]
+        if enroll.TEAM:
+            work = root / ("pending-" + slot)
+        with report_failure(ready, slot):
+            launch(
+                root, requests, ready, work, cfg, base, existing, item, limits, pending
+            )
+        pending[slot] = work
 
 
-def launch(root, requests, ready, work, cfg, base, existing, item, limits):
+def launch(root, requests, ready, work, cfg, base, existing, item, limits, pending):
     slot = item["Slot"]
     path = requests / (slot + ".json")
     req = read_message(path)
-    validate_request(req, item, cfg, existing)
     pins = enroll.read_object(root / "controller-pins.json")
+    reserved = pending_assignments(pending, requests, cfg, base, pins, existing)
+    validate_request(req, item, cfg, existing + list(reserved.values()))
     with tempfile.TemporaryDirectory(dir=root) as staging:
         stage = Path(staging)
         enroll.prepare(stage, req["seat"].copy(), req["device"], pins)
@@ -547,6 +694,8 @@ def launch(root, requests, ready, work, cfg, base, existing, item, limits):
 
         def checkpoint(key, value):
             if key == "inventory":
+                if reserved:
+                    value = stable_inventory(value, reserved, cfg)
                 expected = [s["Instance"] for s in existing]
                 pilots = retained_instances()
                 require(
@@ -579,8 +728,10 @@ def launch(root, requests, ready, work, cfg, base, existing, item, limits):
                 sync_dir(root)
             else:
                 publish(work / key, value)
-                if key == "secret":
-                    # A slow secret write may have outlived the caller.
+                if key == "stack" and enroll.TEAM:
+                    team_progress(work, "stack submitted")
+                if key in ("secret", "bound"):
+                    # A slow secret write or IAM bind may outlive the caller.
                     authorized()
 
         pilot.deploy_guest(
@@ -591,8 +742,10 @@ def launch(root, requests, ready, work, cfg, base, existing, item, limits):
             checkpoint=checkpoint,
             max_seats=limits.seats + len(retained_instances()),
             urls=pilot.team_templates(root, slot),
+            **({"defer_wait": True} if enroll.TEAM else {}),
         )
-    reconcile(root, requests, ready, work, cfg, base)
+    if not enroll.TEAM:
+        reconcile(root, requests, ready, work, cfg, base)
 
 
 def run(root, requests, ready, *, limits=Limits()):

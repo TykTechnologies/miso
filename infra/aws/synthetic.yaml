@@ -71,19 +71,6 @@ Resources:
     Type: AWS::IAM::InstanceProfile
     Properties:
       Roles: [!Ref MachineRole]
-  Scratch:
-    Type: AWS::EC2::Volume
-    Condition: Benchmark
-    DeletionPolicy: Delete
-    UpdateReplacePolicy: Delete
-    Properties:
-      AvailabilityZone: !Ref AvailabilityZone
-      Encrypted: true
-      VolumeType: gp3
-      Size: 172
-      Tags:
-        - {Key: MisoWorkstation, Value: synthetic}
-        - {Key: MisoGeneration, Value: !Ref Generation}
   Node:
     Type: AWS::EC2::Instance
     Properties:
@@ -110,7 +97,7 @@ Resources:
             Encrypted: true
             DeleteOnTermination: true
             VolumeType: gp3
-            VolumeSize: 128
+            VolumeSize: 500
             Throughput: !Ref RootThroughput
       PropagateTagsToVolumeOnCreation: true
       Tags:
@@ -133,15 +120,10 @@ Resources:
             systemctl enable amazon-ssm-agent.service
             systemctl restart amazon-ssm-agent.service
             if [[ '${RunInit}' == yes ]]; then
-              export MISO_SYNTHETIC=true MISO_OWNER=validation-only MISO_RESTORE=false MISO_SLOT='${Purpose}' MISO_GENERATION='${Generation}' MISO_REGION='${AWS::Region}' MISO_DATA_VOLUME_ID='${Volume}'
+              export MISO_SYNTHETIC=true MISO_OWNER=validation-only MISO_SLOT='${Purpose}' MISO_GENERATION='${Generation}' MISO_REGION='${AWS::Region}'
               /usr/local/sbin/miso-first-boot
             fi
           - RunInit: !If [RunFirstBoot, 'yes', 'no']
-            Volume: !If [Benchmark, !Ref Scratch, '']
-  DataAttachment:
-    Type: AWS::EC2::VolumeAttachment
-    Condition: Benchmark
-    Properties: {Device: /dev/sdf, InstanceId: !Ref Node, VolumeId: !Ref Scratch}
   BenchmarkSelfStop:
     Type: AWS::IAM::Policy
     Condition: Benchmark
@@ -162,5 +144,4 @@ Resources:
                 aws:ResourceTag/MisoGeneration: !Ref Generation
 Outputs:
   InstanceId: {Value: !Ref Node}
-  DataVolumeId: {Condition: Benchmark, Value: !Ref Scratch}
   MachineRoleArn: {Value: !GetAtt MachineRole.Arn}

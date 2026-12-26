@@ -14,9 +14,17 @@ Start with the operator shell and `$STATE/controller.tgz` from [AWS setup](aws-s
 
 For a fresh deployment, omit `original_instance` and `isolated_instance` from the profile. When reproducing an existing fleet, set the relevant fields to independently verified IDs of retained single-seat guests and account for their full cost. The worker checks the instance ID, private address, tags, size and disks of each retained seat and rejects unexpected capacity. An operator must review changes to these pins, the slot layout and the planning limit before deployment. Client requests cannot change them.
 
+### First boot and existing machines
+
+The team worker can have up to three launches in progress. One worker records each reservation in a separate `pending-<slot>` directory and checks outstanding launches before admitting more. If a developer disconnects, let the worker finish closing the bootstrap grant. If a launch stalls, check that slot’s journal and CloudFormation events before retrying. Never start a second worker on a copy of the journal.
+
+By default the guest stack creates its role and instance profile on demand. For a fresh team, setting `"precreate_profiles": true` in the operator profile before `miso org init` moves that work to the roles stack for all 20 slots. Review IAM quotas, the per-slot permissions boundary and both template versions. Each role binds once to its owner and bootstrap secret. If the worker stops after binding, reconcile the role, secret, stack and journal together. Never reassign the role or clear its tags to retry.
+
+Before any upgrade, stop new reservations and let the original worker finish its pending launches. Verify all bootstrap grants have closed. Keep the existing stacks and their matching templates. Provision new machines only with the qualified single-volume AMI, matching IAM policies and worker. Do not apply a new guest template to an existing workstation.
+
 ### Optional telemetry
 
-CloudWatch metrics are part of the reference deployment. The shared controller ships with Bronto export disabled. To opt in before preparing a new stack, set `"bronto_eu": true` in the private profile before `miso org init --profile FILE`. This enables a timer and adds read access to the single regional SecureString `/miso-workstations/controller/teamc1/otlp-ingest`. Store an ingestion-only key there before activation. Review the EU endpoint, dataset, collection, cost model and fields in the controller installer for your environment. The timer checks the key every 15 minutes. Verify incoming samples after rotation before revoking the old key.
+CloudWatch metrics are part of the reference deployment. The shared controller ships with Bronto export disabled. To opt in before preparing a new stack, set `"bronto_eu": true` in the private profile before `miso org init --profile FILE`. This enables a timer and adds read access to the single regional SecureString `/miso-workstations/controller/teamc1/otlp-ingest`. Store an ingestion-only key there before activation. Review the EU endpoint, dataset, collection, cost model and fields in the controller installer for your environment. The installer generates a 500 GiB storage entry for each new team slot. For mixed fleets, set the [actual per-slot sizes](enrollment.md) in the configuration generator before activation so key rotation preserves them. The timer checks the key every 15 minutes. Verify incoming samples after rotation before revoking the old key.
 
 ### Package the worker dependencies
 

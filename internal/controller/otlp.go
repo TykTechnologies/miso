@@ -26,6 +26,7 @@ type otlpConfig struct {
 	Endpoint   string            `json:"endpoint"`
 	Headers    map[string]string `json:"headers"`
 	Throughput map[string]int    `json:"root_throughput_mib_s"`
+	StorageGiB map[string]int    `json:"storage_gib"`
 }
 
 func readOTLP(path, slot string, ownerUID uint32) (otlpConfig, bool) {
@@ -47,7 +48,11 @@ func readOTLP(path, slot string, ownerUID uint32) (otlpConfig, bool) {
 	if err != nil || len(data) > limit || json.Unmarshal(data, &c) != nil {
 		return otlpConfig{}, false
 	}
-	if (c.Endpoint != "https://ingestion.eu.bronto.io/v1/logs" && c.Endpoint != "https://ingestion.us.bronto.io/v1/logs") ||
+	// Configurations written before single-volume guests had 300 GiB per seat.
+	if c.StorageGiB == nil {
+		c.StorageGiB = map[string]int{slot: 300}
+	}
+	if !slices.Contains([]int{300, 500}, c.StorageGiB[slot]) || (c.Endpoint != "https://ingestion.eu.bronto.io/v1/logs" && c.Endpoint != "https://ingestion.us.bronto.io/v1/logs") ||
 		!slices.Contains([]int{125, 250, 500}, c.Throughput[slot]) {
 		return otlpConfig{}, false
 	}
@@ -86,7 +91,7 @@ func known(value string, options ...string) string {
 	return "unknown"
 }
 
-func otlpBatch(slot, size string, throughput int, r result, data []sample, now time.Time) ([]byte, error) {
+func otlpBatch(slot, size string, throughput, storageGiB int, r result, data []sample, now time.Time) ([]byte, error) {
 	stamp := strconv.FormatInt(now.UnixNano(), 10)
 	minute := now.UTC().Truncate(time.Minute).Unix()
 	record := func(kind string, a fields) map[string]any {
@@ -103,6 +108,7 @@ func otlpBatch(slot, size string, throughput int, r result, data []sample, now t
 	a.str("sample_id", slot+"/"+strconv.FormatInt(minute, 10))
 	a.str("power", known(r.Power, "pending", "running", "stopping", "stopped"))
 	a.number("root_throughput_mib_s", float64(throughput))
+	a.number("storage_gib", float64(storageGiB))
 	// Keep costs based on the assigned profile. Only emit bounded fields from
 	// a validated request, never the stored identity or a free-form message.
 	if sizes[r.RequestedSize] != "" && r.RequestedSize != size && !r.RequestedAt.IsZero() && !r.RequestedAt.After(now.Add(resizeClockSkew)) {
@@ -141,10 +147,10 @@ func otlpBatch(slot, size string, throughput int, r result, data []sample, now t
 		case "Running":
 			a.number("running", p.Value)
 			// One minute per observed power state, matching the CloudWatch
-			// dashboard's Ohio Linux compute and 300 GiB gp3 assumptions.
+			// dashboard's Ohio Linux compute and configured gp3 capacity.
 			rate := map[string]float64{"standard": .3456, "memory": .5292, "large": .6912}[size]
 			compute := rate * p.Value / 60
-			storage := (24 + float64(throughput-125)*.04) / (730 * 60)
+			storage := (float64(storageGiB)*.08 + float64(throughput-125)*.04) / (730 * 60)
 			a.number("observed_hours", 1.0/60)
 			a.number("running_hours", p.Value/60)
 			a.number("compute_usd", compute)
@@ -232,7 +238,7 @@ func exportOTLP(ctx context.Context, slot, size string, r result, data []sample,
 		slog.Warn("OTLP configuration unavailable")
 		return
 	}
-	payload, err := otlpBatch(slot, size, c.Throughput[slot], r, data, now)
+	payload, err := otlpBatch(slot, size, c.Throughput[slot], c.StorageGiB[slot], r, data, now)
 	if err != nil || !sendOTLP(ctx, otlpHTTP, c, payload) {
 		slog.Warn("OTLP delivery unavailable", "slot", slot)
 	}

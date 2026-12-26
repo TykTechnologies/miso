@@ -8,6 +8,7 @@ The deployment role must enforce the template, boundary and approved sealed AMI.
 import hashlib
 import json
 import re
+import time
 from pathlib import Path
 
 import yaml
@@ -23,6 +24,9 @@ INSTANCE = EC2 + "instance/"
 IMAGE_DIR = WORKSTATION.parents[2] / "image"
 TEAM_GROUP = "miso-workstations-team-network-SecurityGroup"
 CONTROLLER = "10.90.41.37"
+# Opt in only for a new, reviewed set of roles, guest templates and worker.
+# Never change the profile strategy underneath a deployed fleet.
+PRECREATE_PROFILES = False
 
 
 class _TemplateLoader(yaml.SafeLoader):
@@ -96,21 +100,16 @@ def render(slot, image_id, boundary_arn, *, closed=False):
         "Generation": "g1",
         "Size": "standard",
         "RootThroughput": 125,
-        "RestoreSnapshot": "",
     }
     if params.keys() != fixed.keys() | {"Owner", "EnrollmentSecretArn", "Enrollment"}:
         raise ValueError("unexpected workstation parameters")
     for key, value in fixed.items():
         params[key]["AllowedValues"] = [value]
-    params["RestoreSnapshot"]["AllowedPattern"] = "^$"
-    params["RestoreSnapshot"]["Description"] = "Team deployments require a fresh data volume."
     params["Owner"]["AllowedPattern"] = "[0-9a-f]{32}"
     params["EnrollmentSecretArn"]["AllowedPattern"] = _secret_prefix(slot) + "[A-Za-z0-9]{6}"
     params["Enrollment"]["AllowedValues"] = ["closed"] if closed else ["open", "closed"]
 
     resources = template["Resources"]
-    del resources["Data"]["Properties"]["SnapshotId"]
-    del template["Conditions"]["Recovery"]
     role = resources["GuestRole"]["Properties"]
     role["PermissionsBoundary"] = boundary_arn
     role["Path"] = resources["Profile"]["Properties"]["Path"] = _guest_path(slot)
@@ -127,6 +126,16 @@ def render(slot, image_id, boundary_arn, *, closed=False):
     node["UserData"] = {
         "Fn::Base64": {"Fn::Join": ["", [{"Fn::Sub": [script, variables]}, _team_boot()]]}
     }
+    if PRECREATE_PROFILES:
+        # The roles stack already attached the immutable role to its profile.
+        # Only the per-assignment inline policies belong to the guest stack.
+        name = profile_name(slot)
+        del resources["GuestRole"], resources["Profile"]
+        node["IamInstanceProfile"] = name
+        for key in ("EnrollmentGrant", "SelfStop"):
+            resources[key]["Properties"]["Roles"] = [name]
+        template["Outputs"]["GuestRoleArn"]["Value"] = _prepared_arn(slot, "role")
+        return template
     # Secrets Manager appends a random six-character suffix on creation. Pin
     # that exact generation of the secret without making the boundary mutable.
     role["Tags"].append(
@@ -176,6 +185,82 @@ def guest_boundary(slot):
 
 def _guest_path(slot):
     return f"/miso-workstations/team/{slot}-g1/"
+
+
+def profile_name(slot):
+    _check_slot(slot)
+    return f"miso-team-{slot}-g1"
+
+
+def _prepared_arn(slot, kind):
+    return IAM + kind + _guest_path(slot) + profile_name(slot)
+
+
+def guest_trust():
+    return _policy(
+        {
+            "Effect": "Allow",
+            "Principal": {"Service": "ec2.amazonaws.com"},
+            "Action": "sts:AssumeRole",
+        }
+    )
+
+
+def bind_profile(iam, slot, owner, arn):
+    """Set the two previously unknown boundary tags exactly once, before launch."""
+    name = profile_name(slot)
+    prefix = _secret_prefix(slot)
+    if (
+        not PRECREATE_PROFILES
+        or not isinstance(owner, str)
+        or not re.fullmatch("[0-9a-f]{32}", owner)
+        or not isinstance(arn, str)
+        or not re.fullmatch(re.escape(prefix) + "[A-Za-z0-9]{6}", arn)
+    ):
+        raise ValueError("invalid guest binding")
+    profile = iam.get_instance_profile(InstanceProfileName=name)["InstanceProfile"]
+    role_arn = _prepared_arn(slot, "role")
+    if profile["Arn"] != _prepared_arn(slot, "instance-profile") or [
+        r["Arn"] for r in profile["Roles"]
+    ] != [role_arn]:
+        raise ValueError("unexpected guest profile")
+    inline = iam.list_role_policies(RoleName=name)
+    attached = iam.list_attached_role_policies(RoleName=name)
+    if (
+        inline["IsTruncated"]
+        or attached["IsTruncated"]
+        or inline["PolicyNames"]
+        or attached["AttachedPolicies"]
+    ):
+        raise ValueError("guest role already has grants")
+    binding = {"MisoOwner": owner, "MisoBootstrapSuffix": arn[len(prefix) :]}
+
+    def read():
+        role = iam.get_role(RoleName=name)["Role"]
+        tags = {t["Key"]: t["Value"] for t in role["Tags"]}
+        if (
+            role["Arn"] != role_arn
+            or role["AssumeRolePolicyDocument"] != guest_trust()
+            or role["PermissionsBoundary"]["PermissionsBoundaryArn"] != guest_boundary_arn(slot)
+            or tags.get("MisoSlot") != slot
+            or tags.get("MisoGeneration") != "g1"
+        ):
+            raise ValueError("unexpected guest role")
+        return {k: tags[k] for k in binding if k in tags}
+
+    if read():
+        raise ValueError("guest binding already exists")
+    iam.tag_role(RoleName=name, Tags=[{"Key": k, "Value": v} for k, v in binding.items()])
+    # A delayed read is safe. Conflicting or partial bindings are never repaired.
+    for attempt in range(10):
+        current = read()
+        if current == binding:
+            return
+        if current:
+            raise ValueError("guest binding mismatch")
+        if attempt < 9:
+            time.sleep(1)
+    raise TimeoutError("guest binding not visible")
 
 
 def _replace_once(body, old, new):
@@ -235,7 +320,7 @@ def _policy(*statements):
 def exec_policy(slot, image_id, subnet_id, sg_id):
     """Policy for a per-slot role trusted only by CloudFormation.
 
-    The stack retains its instance and volumes. IAM cleanup on rollback is
+    The stack retains its instance and root volume. IAM cleanup on rollback is
     restricted to this slot. No custom KMS key or snapshot recovery is supported.
     """
     _check_slot(slot)
@@ -243,43 +328,52 @@ def exec_policy(slot, image_id, subnet_id, sg_id):
     for value, prefix in ((subnet_id, "subnet"), (sg_id, "sg")):
         if not isinstance(value, str) or not re.fullmatch(prefix + r"-[a-f0-9]{17}", value):
             raise ValueError(f"invalid {prefix} ID")
-    role = IAM + "role" + _guest_path(slot) + "*"
-    profile = IAM + "instance-profile" + _guest_path(slot) + "*"
+    suffix = profile_name(slot) if PRECREATE_PROFILES else "*"
+    role = IAM + "role" + _guest_path(slot) + suffix
+    profile = IAM + "instance-profile" + _guest_path(slot) + suffix
     subnet = EC2 + "subnet/" + subnet_id
     instance = INSTANCE + "*"
     volume = EC2 + "volume/*"
     tags = {"MisoSlot": slot, "MisoGeneration": "g1"}
     requested = {"aws:RequestTag/" + k: v for k, v in tags.items()}
-    existing = {"aws:ResourceTag/" + k: v for k, v in tags.items()}
-    return _policy(
-        _allow(
-            "iam:CreateRole", role, ArnEquals={"iam:PermissionsBoundary": guest_boundary_arn(slot)}
-        ),
+    guest_permissions = [
         _allow(
             [
                 "iam:GetRole",
                 "iam:GetRolePolicy",
                 "iam:ListRolePolicies",
                 "iam:ListAttachedRolePolicies",
-                "iam:TagRole",
                 "iam:PutRolePolicy",
                 "iam:DeleteRolePolicy",
-                "iam:DeleteRole",
             ],
             role,
         ),
         _allow("iam:PassRole", role, StringEquals={"iam:PassedToService": "ec2.amazonaws.com"}),
-        _allow(
+        _allow("iam:GetInstanceProfile", profile),
+    ]
+    if not PRECREATE_PROFILES:
+        guest_permissions.extend(
             [
-                "iam:CreateInstanceProfile",
-                "iam:GetInstanceProfile",
-                "iam:AddRoleToInstanceProfile",
-                "iam:RemoveRoleFromInstanceProfile",
-                "iam:DeleteInstanceProfile",
-                "iam:TagInstanceProfile",
-            ],
-            profile,
-        ),
+                _allow(
+                    "iam:CreateRole",
+                    role,
+                    ArnEquals={"iam:PermissionsBoundary": guest_boundary_arn(slot)},
+                ),
+                _allow(["iam:TagRole", "iam:DeleteRole"], role),
+                _allow(
+                    [
+                        "iam:CreateInstanceProfile",
+                        "iam:AddRoleToInstanceProfile",
+                        "iam:RemoveRoleFromInstanceProfile",
+                        "iam:DeleteInstanceProfile",
+                        "iam:TagInstanceProfile",
+                    ],
+                    profile,
+                ),
+            ]
+        )
+    return _policy(
+        *guest_permissions,
         _allow(
             [
                 "ec2:DescribeImages",
@@ -331,34 +425,12 @@ def exec_policy(slot, image_id, subnet_id, sg_id):
             volume,
             Bool={"ec2:Encrypted": "true"},
             StringEquals={"ec2:VolumeType": "gp3"},
-            NumericEquals={"ec2:VolumeSize": 128},
-        ),
-        _allow(
-            "ec2:CreateVolume",
-            volume,
-            Bool={"ec2:Encrypted": "true"},
-            NumericEquals={"ec2:VolumeSize": 172},
-            StringEquals={
-                **requested,
-                "aws:RequestTag/MisoWorkstation": "durable-data",
-                "ec2:VolumeType": "gp3",
-            },
-            Null={"ec2:ParentSnapshot": "true"},
+            NumericEquals={"ec2:VolumeSize": 500},
         ),
         _allow(
             "ec2:CreateTags",
             [instance, volume],
-            StringEquals={"ec2:CreateAction": ["CreateVolume", "RunInstances"]},
-        ),
-        _allow(
-            "ec2:AttachVolume",
-            instance,
-            StringEquals={**existing, "aws:ResourceTag/MisoWorkstation": "managed"},
-        ),
-        _allow(
-            "ec2:AttachVolume",
-            volume,
-            StringEquals={**existing, "aws:ResourceTag/MisoWorkstation": "durable-data"},
+            StringEquals={"ec2:CreateAction": "RunInstances"},
         ),
     )
 
@@ -396,7 +468,36 @@ def worker_guest_policy(slot, template_url, exec_role_arn, *, close_url=None):
         "aws:RequestTag/MisoSlot": slot,
         "aws:RequestTag/MisoGeneration": "g1",
     }
+    extra = []
+    if PRECREATE_PROFILES:
+        role = _prepared_arn(slot, "role")
+        extra = [
+            _allow(["iam:GetRole", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies"], role),
+            _allow("iam:GetInstanceProfile", _prepared_arn(slot, "instance-profile")),
+            _allow(
+                "iam:TagRole",
+                role,
+                Null={
+                    "iam:ResourceTag/MisoOwner": "true",
+                    "iam:ResourceTag/MisoBootstrapSuffix": "true",
+                },
+                StringEquals={
+                    "iam:ResourceTag/MisoSlot": slot,
+                    "iam:ResourceTag/MisoGeneration": "g1",
+                },
+                StringLike={
+                    "aws:RequestTag/MisoOwner": "?" * 32,
+                    "aws:RequestTag/MisoBootstrapSuffix": "?" * 6,
+                },
+                **{
+                    "ForAllValues:StringEquals": {
+                        "aws:TagKeys": ["MisoOwner", "MisoBootstrapSuffix"]
+                    }
+                },
+            ),
+        ]
     return _policy(
+        *extra,
         _allow("s3:GetObject", objects, StringEquals={"s3:ResourceAccount": ACCOUNT}),
         _allow(
             "iam:PassRole",

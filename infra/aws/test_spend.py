@@ -9,7 +9,7 @@ import spend
 
 class Reconcile(unittest.TestCase):
     def setUp(self):
-        self.seat = dashboard.parse_seat("demo01:i-123456789abcdef01:standard:250")
+        self.seat = dashboard.parse_seat("demo01:i-123456789abcdef01:standard:250:300")
         self.now = datetime(2026, 12, 23, 10, tzinfo=timezone.utc)
 
     def test_conflict_and_duplicate_do_not_inflate_time(self):
@@ -68,6 +68,16 @@ class Reconcile(unittest.TestCase):
         totals = spend.report(cw, ec2, args, nodes, self.now)
         self.assertEqual(totals["missing_nat_counters"], ["BytesInFromDestination"])
         self.assertAlmostEqual(totals["partial_estimate_usd"], baseline + 0.045)
+
+
+        cw.get_metric_statistics.side_effect = None
+        args.seat = [dashboard.parse_seat(f"demo01:{self.seat.instance}:standard:250")]
+        with self.assertRaises(ValueError):
+            spend.report(cw, ec2, args, nodes, self.now)
+        volumes[0]["Size"] = 500
+        nodes[self.seat.instance]["BlockDeviceMappings"].pop()
+        totals = spend.report(cw, ec2, args, nodes, self.now)
+        self.assertAlmostEqual(totals["partial_estimate_usd"], baseline + 16 / 730)
 
 
 class Billing(unittest.TestCase):

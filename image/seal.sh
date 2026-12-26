@@ -4,6 +4,11 @@
 set -euo pipefail
 [[ $(id -u) == 0 && ${1:-} =~ ^[0-9a-f]{64}$ ]]
 [[ $(cat /opt/miso/build.sha256) == "$1" && ! -e /data && ! -e /etc/miso-guest/config.json ]]
+# Do not seal an unqualified cache or any daemon/user state alongside it.
+cmp /opt/miso/build.sha256 /var/lib/workstation/seed.sha256
+[[ $(find /var/lib/workstation/data -mindepth 1 -maxdepth 1 -printf '%f\n') == docker ]]
+[[ $(find /var/lib/workstation/data/docker -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort) == $'image\noverlay2' ]]
+[[ -s /opt/miso/image-ids && -d /var/lib/workstation/data/docker/image/overlay2 ]]
 trap 'echo "MISO_SEAL_FAILED line=$LINENO" >/dev/console' ERR
 # AL2023 AWS CLI creates a cache even for metadata-based instance roles.
 # Never seal static credentials. Remove transient session databases and logs.

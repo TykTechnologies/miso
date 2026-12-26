@@ -7,9 +7,15 @@ test "$(cat /data/.miso-owner)" = benchmark/validation-only
 test -d /data/work
 test -d /data/cache
 mountpoint -q /data
-test "$(findmnt -n -o FSTYPE /data)" = xfs
+test "$(stat -c %d /data/work)" = "$(stat -c %d /)"
+test "$(stat -c %d /data/docker)" = "$(stat -c %d /)"
+# A larger EBS mapping alone does not prove cloud-init expanded the filesystem.
+test "$(df -B1 --output=size / | tail -1)" -ge $((490 * 1024 * 1024 * 1024))
+# SSM can start before the host remounts the bind with nodev,nosuid.
+# Check PID 1's mount table, shared by the guest and Docker.
+test "$(findmnt -N 1 -n -o FSTYPE /data)" = xfs
 for opt in nodev nosuid; do
-    findmnt -n -o OPTIONS /data | tr ',' '\n' | grep -Fx "$opt"
+    findmnt -N 1 -n -o OPTIONS /data | tr ',' '\n' | grep -Fx "$opt"
 done
 systemctl is-active docker amazon-ssm-agent | grep -xc active | grep -x 2
 for unit in sshd.service sshd.socket; do
