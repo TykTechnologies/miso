@@ -2,7 +2,7 @@
 
 [First connection](../README.md#install-on-macos) · [SSH wake](#ssh-and-automatic-wake) · [Editors](#editor-setup) · [Port sharing](#share-a-vm-port-with-teammates) · [Agents](#discover-commands) · [Troubleshooting](enrollment.md#developer-experience)
 
-These examples use the [client revision in the quickstart](../README.md#install-on-macos). Run `miso` on your Mac. Run `miso-guest` and your project commands inside the Linux shell.
+These examples use the [public CLI](../README.md#install-on-macos). Run `miso` on your Mac. Run `miso-guest` and your project commands inside the Linux shell.
 
 ## Daily work
 

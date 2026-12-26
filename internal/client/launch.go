@@ -26,6 +26,8 @@ type operation struct {
 func parse(args []string) (operation, error) {
 	if len(args) > 0 {
 		switch args[0] {
+		case "org":
+			return parseOrg(args)
 		case "login", "status":
 			if len(args) == 3 && args[0] == "login" && args[1] == "--config" && args[2] != "" {
 				return operation{action: "login", mode: args[1], args: args[2:]}, nil
@@ -189,6 +191,9 @@ func Launch(ctx context.Context, args []string, publicEnrollment string) error {
 	op, err := parse(args)
 	if err != nil {
 		return err
+	}
+	if op.action == "org" {
+		return runOrg(ctx, op, os.Stdout)
 	}
 	if op.action == "discover" {
 		return showDiscovery(ctx, os.Stdout)

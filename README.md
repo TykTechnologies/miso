@@ -14,10 +14,10 @@ Your terminals, editor and agents all use the same VM. The standard image includ
 
 You need Go 1.27.4+, Tailscale connected to your organization, access to its Miso controller and the controller fingerprint from your operator. Developers need no AWS credentials. Installing the CLI alone is free. **Creating or waking a VM starts compute charges in your organization’s account.**
 
-This guide pins the [preview client](https://github.com/probelabs/miso/commit/dee0f921d7ea45e30f735ad4a9fc59641f33066b) for automatic discovery and SSH wake. Use the pinned revision for these examples because `@latest` may still install the older CLI. If your team supplies a managed build, follow its install instructions.
+If your team supplies a managed build or pins a specific release, follow its install instructions. Otherwise install the public CLI.
 
 ```sh
-go install github.com/probelabs/miso/cmd/miso@dee0f921d7ea
+go install github.com/probelabs/miso/cmd/miso@latest
 miso help
 ```
 
@@ -86,7 +86,7 @@ The [image](image/build.sh) includes development tools, Docker and the [guest se
 
 ## Self-hosting
 
-The reference deployment runs in one availability zone in AWS `us-east-2`. It supports up to 20 standard workstations. Operators manage the network, image, controller, worker and credentials. [Follow the deployment guide](docs/organization.md) from a clean checkout through the first verified SSH connection.
+The reference deployment runs in one availability zone in AWS `us-east-2`. It supports up to 20 standard workstations. Operators use the same installed CLI. Start with `miso org init` to prepare a private workspace without cloning the repository. [Follow the deployment guide](docs/organization.md) for the AWS prerequisites, image, controller, worker and first verified connection.
 
 ## Development and licensing
 

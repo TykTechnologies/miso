@@ -29,6 +29,8 @@ const readyVM = "Running workstation on company Tailscale. Use miso open --wait 
 const stateOutput = "JSON with power, guest, size and optional policy and resize fields."
 const localPrefs = "Local preferences at ~/.config/miso/" + preferencesFileName + ". No controller connection required."
 
+const orgDirectory = "Operator workspace, default ~/miso-operator."
+
 var commands = []commandHelp{
 	{
 		Path:     "status",
@@ -211,6 +213,40 @@ var commands = []commandHelp{
 		Notes:    "On an enrolled Mac, login prepares the optional ssh miso profile. If the host name is free, put Include ~/.miso/ssh-config first in ~/.ssh/config. For self-service use miso machine create. Never send private keys to a person or agent.",
 	},
 	{
+		Path:     "org init",
+		Syntax:   "org init (--account ID --operator EMAIL --primary CIDR --team CIDR | --profile FILE) [--dir DIR]",
+		Summary:  "Prepare a private AWS deployment workspace from this installed version.",
+		Requires: "Versioned public Go install, Go on PATH and a new directory. No AWS credentials required.",
+		Effects:  []string{"local-write", "may-download-module"},
+		Output:   "Workspace location, team network prefix and next steps.",
+		Flags: map[string]string{
+			"--dir":      orgDirectory,
+			"--account":  "Twelve-digit AWS account ID.",
+			"--operator": "Lowercase operator email. Its domain determines the organization.",
+			"--primary":  "Reserved single-seat /24 in 10.0.0.0/8.",
+			"--team":     "Separate shared /24 in 10.0.0.0/8.",
+			"--profile":  "Use a reviewed profile JSON instead of the four site flags.",
+		},
+		Examples: []string{"org init --account 123456789012 --operator ops@example.org --primary 10.90.40.0/24 --team 10.90.41.0/24", "org init --profile profile.json --dir private-build"},
+		Notes:    "Checks the installed module checksum before rendering. Creates no AWS resources. Never place the workspace inside a repository.",
+	},
+	{
+		Path: "org fingerprint", Syntax: "org fingerprint [--dir DIR]",
+		Summary:  "Print the public controller fingerprint for developers to verify.",
+		Requires: "Operator workspace with state/config/controller-pins.json.",
+		Effects:  []string{"read"}, Output: "SHA-256 of the front certificate in lowercase hex.",
+		Flags:    map[string]string{"--dir": orgDirectory},
+		Examples: []string{"org fingerprint"},
+	},
+	{
+		Path: "org enrollment", Syntax: "org enrollment --address IP [--dir DIR]",
+		Summary:  "Print the public enrollment document for managed installations.",
+		Requires: "Operator workspace with public pins and an independently verified Tailscale IPv4 address.",
+		Effects:  []string{"read"}, Output: "JSON with address and server_ca_pem. Does not enroll a device.",
+		Flags:    map[string]string{"--dir": orgDirectory, "--address": "Controller Tailscale IPv4 address without a port."},
+		Examples: []string{"org enrollment --address 100.64.0.1"},
+	},
+	{
 		Path:     "ssh-proxy",
 		Syntax:   "ssh-proxy ALIAS",
 		Summary:  "Internal transport for the generated OpenSSH profile.",
@@ -246,7 +282,7 @@ func helpTopic(args []string) (path string, machine, ok bool) {
 		}
 	case args[len(args)-1] == "--help" || args[len(args)-1] == "-h":
 		args = args[:len(args)-1]
-	case !machine && len(args) == 1 && (args[0] == "config" || args[0] == "machine"):
+	case !machine && len(args) == 1 && (args[0] == "config" || args[0] == "machine" || args[0] == "org"):
 	default:
 		return "", false, false
 	}

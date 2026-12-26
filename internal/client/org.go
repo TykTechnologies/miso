@@ -1,0 +1,119 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/probelabs/miso/internal/org"
+)
+
+// Operator commands never use the developer's enrollment, Keychain or tailnet.
+func parseOrg(args []string) (operation, error) {
+	if len(args) < 2 {
+		return operation{}, usageError(args)
+	}
+	switch args[1] {
+	case "init", "fingerprint", "enrollment":
+	default:
+		return operation{}, usageError(args)
+	}
+	seen := map[string]bool{}
+	for i := 2; i < len(args); i += 2 {
+		key := args[i]
+		if seen[key] || i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
+			return operation{}, usageError(args)
+		}
+		switch key {
+		case "--dir":
+		case "--address":
+			if args[1] != "enrollment" {
+				return operation{}, usageError(args)
+			}
+		case "--account", "--operator", "--primary", "--team", "--profile":
+			if args[1] != "init" {
+				return operation{}, usageError(args)
+			}
+		default:
+			return operation{}, usageError(args)
+		}
+		seen[key] = true
+	}
+	if args[1] == "init" {
+		if seen["--profile"] {
+			if seen["--account"] || seen["--operator"] || seen["--primary"] || seen["--team"] {
+				return operation{}, usageError(args)
+			}
+		} else if !seen["--account"] || !seen["--operator"] || !seen["--primary"] || !seen["--team"] {
+			return operation{}, usageError(args)
+		}
+	}
+	if args[1] == "enrollment" && !seen["--address"] {
+		return operation{}, usageError(args)
+	}
+	return operation{action: "org", mode: args[1], args: args[2:]}, nil
+}
+
+func runOrg(ctx context.Context, op operation, w io.Writer) error {
+	flags := map[string]string{}
+	for i := 0; i < len(op.args); i += 2 {
+		flags[op.args[i]] = op.args[i+1]
+	}
+	root := flags["--dir"]
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		root = filepath.Join(home, "miso-operator")
+	}
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	if op.mode == "init" {
+		var p org.Profile
+		if path := flags["--profile"]; path != "" {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if err := decodeFields(raw, map[string]any{"account": &p.Account, "domain": &p.Domain, "pilot_login": &p.Operator, "primary": &p.Primary, "team": &p.Team}); err != nil {
+				return errors.New("expected an organization profile with account, domain, pilot_login, primary and team")
+			}
+		} else {
+			_, domain, _ := strings.Cut(flags["--operator"], "@")
+			p = org.Profile{Account: flags["--account"], Domain: domain, Operator: flags["--operator"], Primary: flags["--primary"], Team: flags["--team"]}
+		}
+		if err := org.Init(ctx, root, p); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(w, "Prepared %s for %s (%s). No AWS resources created.\nTeam NetworkPrefix: %s\nReview profile.json and module.txt, then follow build/docs/aws-setup.md.\n", root, p.Domain, p.Account, strings.TrimSuffix(p.Team, ".0/24"))
+		return err
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "state", "config", "controller-pins.json"))
+	if err != nil {
+		return fmt.Errorf("expected the public pins from the controller plan: %w", err)
+	}
+	var front, relay string
+	if err := decodeFields(raw, map[string]any{"front": &front, "relay": &relay}); err != nil || relay == "" {
+		return errors.New("invalid controller pin bundle")
+	}
+	if err := verifyControllerPin(front); err != nil {
+		return err
+	}
+	if op.mode == "fingerprint" {
+		_, err = fmt.Fprintln(w, controllerFingerprint(front))
+		return err
+	}
+	addr, err := controllerAddress(flags["--address"] + ":443")
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(w).Encode(map[string]string{"address": addr.String(), "server_ca_pem": front})
+}

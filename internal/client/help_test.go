@@ -21,7 +21,7 @@ func TestHelpDiscovery(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &catalog); err != nil || catalog.Schema != 1 {
 		t.Fatal(err, out.String())
 	}
-	want := strings.Split("status|login|machine discover|machine create|machine resize|machine hibernate|open|ssh|share|hibernate|hold|config edit|config sync|config validate|config show|config set|ssh-proxy", "|")
+	want := strings.Split("status|login|org init|org fingerprint|org enrollment|machine discover|machine create|machine resize|machine hibernate|open|ssh|share|hibernate|hold|config edit|config sync|config validate|config show|config set|ssh-proxy", "|")
 	for _, c := range catalog.Commands {
 		index := slices.Index(want, c.Path)
 		if index < 0 || !strings.HasPrefix(c.Syntax, c.Path) || c.Requires == "" || c.Output == "" || c.Summary == "" || len(c.Examples) == 0 || len(c.Effects) == 0 {
@@ -58,7 +58,7 @@ func TestHelpDiscovery(t *testing.T) {
 	if len(want) > 0 {
 		t.Fatal(want)
 	}
-	for _, path := range []string{"", "config", "machine"} {
+	for _, path := range []string{"", "config", "machine", "org"} {
 		out.Reset()
 		if err := printHelp(&out, path, false); err != nil || !strings.Contains(out.String(), "--help") {
 			t.Fatal(path, out.String(), err)

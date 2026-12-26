@@ -138,9 +138,14 @@ func discover(ctx context.Context, lc discoveryClient, expected string) (discove
 	if err != nil || after != d {
 		return discovery{}, Config{}, errors.New("Tailscale identity changed during discovery")
 	}
-	leaf, _ := pem.Decode([]byte(c.ServerCA))
-	d.SHA256 = fmt.Sprintf("%x", sha256.Sum256(leaf.Bytes))
+	d.SHA256 = controllerFingerprint(c.ServerCA)
 	return d, c, nil
+}
+
+// The caller has already verified the public front certificate.
+func controllerFingerprint(front string) string {
+	leaf, _ := pem.Decode([]byte(front))
+	return fmt.Sprintf("%x", sha256.Sum256(leaf.Bytes))
 }
 
 // This handshake collects a candidate only. Send no device identity, request

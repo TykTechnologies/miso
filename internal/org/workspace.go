@@ -1,0 +1,176 @@
+// Package org stages a private operator workspace from a versioned Go install.
+// It does not execute any of the staged files or contact the cloud provider.
+package org
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime/debug"
+	"strings"
+
+	"golang.org/x/mod/sumdb/dirhash"
+)
+
+const modulePath = "github.com/probelabs/miso"
+
+type Profile struct {
+	Account  string `json:"account"`
+	Domain   string `json:"domain"`
+	Operator string `json:"pilot_login"`
+	Primary  string `json:"primary"`
+	Team     string `json:"team"`
+}
+
+func (p Profile) validate() error {
+	if !regexp.MustCompile(`^[0-9]{12}$`).MatchString(p.Account) {
+		return errors.New("expected a 12-digit AWS account ID")
+	}
+	user, domain, ok := strings.Cut(p.Operator, "@")
+	if !ok || domain != p.Domain || !regexp.MustCompile(`^[a-z0-9._+-]+$`).MatchString(user) ||
+		len(domain) > 253 || !strings.Contains(domain, ".") {
+		return errors.New("expected a lowercase operator email in the organization domain")
+	}
+	label := regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	for part := range strings.SplitSeq(domain, ".") {
+		if !label.MatchString(part) {
+			return errors.New("invalid organization domain")
+		}
+	}
+	for _, network := range []string{p.Primary, p.Team} {
+		prefix, err := netip.ParsePrefix(network)
+		if err != nil || prefix.Bits() != 24 || prefix != prefix.Masked() || !netip.MustParsePrefix("10.0.0.0/8").Contains(prefix.Addr()) || p.Primary == p.Team {
+			return errors.New("expected distinct primary and team /24 networks within 10.0.0.0/8")
+		}
+	}
+	return nil
+}
+
+// Reuse the Go module cache and pin the result to the checksum recorded by
+// go install. A development build must never silently select a different release.
+func Init(ctx context.Context, root string, p Profile) error {
+	if err := p.validate(); err != nil {
+		return err
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok || info.Main.Path != modulePath || info.Main.Sum == "" || info.Main.Replace != nil {
+		return errors.New("org init requires the versioned public CLI. Run go install github.com/probelabs/miso/cmd/miso@latest")
+	}
+	if err := os.Mkdir(root, 0700); err != nil {
+		return fmt.Errorf("choose a new operator directory: %w", err)
+	}
+	finished := false
+	defer func() {
+		if !finished {
+			os.RemoveAll(root)
+		}
+	}()
+	ref := modulePath + "@" + info.Main.Version
+	cmd := exec.CommandContext(ctx, "go", "mod", "download", "-json", ref)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	raw, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("cannot load %s from the Go module cache. Check Go and GOPROXY: %w", ref, err)
+	}
+	var mod struct{ Path, Version, Sum, Dir string }
+	if json.Unmarshal(raw, &mod) != nil || mod.Path != modulePath || mod.Version != info.Main.Version || mod.Sum != info.Main.Sum || !filepath.IsAbs(mod.Dir) {
+		return errors.New("Go module does not match this Miso installation")
+	}
+	if err := stage(root, mod.Dir, ref, mod.Sum, p); err != nil {
+		return err
+	}
+	finished = true
+	return nil
+}
+
+func stage(root, source, ref, sum string, p Profile) error {
+	build := filepath.Join(root, "build")
+	// The module cache is read-only. Copy regular files into a new workspace
+	// and verify the actual copy before applying the profile in one pass.
+	err := filepath.WalkDir(source, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(source, name)
+		if err != nil {
+			return err
+		}
+		dest := filepath.Join(build, rel)
+		if d.IsDir() {
+			return os.Mkdir(dest, 0700)
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("unexpected module entry %s", rel)
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		mode := fs.FileMode(0600)
+		if strings.HasSuffix(rel, ".sh") {
+			mode = 0700
+		}
+		return os.WriteFile(dest, data, mode)
+	})
+	if err != nil {
+		return err
+	}
+	digest, err := dirhash.HashDir(build, ref, dirhash.Hash1)
+	if err != nil {
+		return err
+	}
+	if digest != sum {
+		return errors.New("module contents differ from the installed Miso checksum")
+	}
+	subst := strings.NewReplacer(
+		"123456789012", p.Account,
+		"pilot@example.org", p.Operator,
+		"example.org", p.Domain,
+		"example[.]org", strings.ReplaceAll(p.Domain, ".", "[.]"),
+		"10.90.40", strings.TrimSuffix(p.Primary, ".0/24"),
+		"10.90.41", strings.TrimSuffix(p.Team, ".0/24"),
+	)
+	for _, folder := range []string{"internal", "image", "infra", "tools", "packaging"} {
+		err := filepath.WalkDir(filepath.Join(build, folder), func(name string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			switch filepath.Ext(name) {
+			case ".go", ".sh", ".py", ".yaml", ".service":
+			default:
+				return nil
+			}
+			data, err := os.ReadFile(name)
+			if err != nil {
+				return err
+			}
+			rendered := subst.Replace(string(data))
+			if rendered == string(data) {
+				return nil
+			}
+			return os.WriteFile(name, []byte(rendered), 0600)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	profile, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(root, "profile.json"), append(profile, '\n'), 0600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(root, "module.txt"), []byte(ref+" "+sum+"\n"), 0600)
+}

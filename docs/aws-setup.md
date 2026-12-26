@@ -2,7 +2,24 @@
 
 [Organization setup](organization.md) → **AWS and image** → [Controller and worker](team-operations.md) → [First connection](organization.md#first-developer-session)
 
-Start in the [generated build](organization.md#prepare-the-operator-workspace) with the operator environment active. Use templates from `$BUILD/infra/aws` when creating CloudFormation change sets. Links here show the source templates for reference. Keep a private record of stack IDs, outputs, image IDs and digests.
+Start with an [operator workspace](organization.md#prepare-the-operator-workspace) created by `miso org init`. Use templates from `$BUILD/infra/aws` when creating CloudFormation change sets. Links here show the source templates for reference. Keep a private record of stack IDs, outputs, image IDs and digests.
+
+## Start the deployment environment
+
+This part is for AWS operators. The image pipeline and stack launcher use Python 3.12+, Go 1.27.4+, Bash and AWS CLI v2. Use your reviewed dependency versions. Keep the shell active through [team deployment](team-operations.md). If you used `--dir`, set `ROOT` to that directory.
+
+```sh
+umask 077
+export ROOT="$HOME/miso-operator"
+export BUILD="$ROOT/build" STATE="$ROOT/state" PROFILE="$ROOT/profile.json"
+cd "$BUILD" &&
+  python3 -m venv "$ROOT/venv" &&
+  . "$ROOT/venv/bin/activate" &&
+  python3 -m pip install boto3 cryptography PyYAML &&
+  python3 tools/deploy_team.py --help
+```
+
+Verify you see the launcher help before proceeding. To resume later, restore these variables, return to `$BUILD` and activate `$ROOT/venv/bin/activate` again. Keep the original `$STATE`.
 
 ## Build locally
 
