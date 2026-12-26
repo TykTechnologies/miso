@@ -278,7 +278,7 @@ func activateRequest(ctx context.Context, dir string, raw []byte, verify func(co
 	if err := verifyControllerPin(c.ServerCA); err != nil {
 		return Config{}, err
 	}
-	for _, name := range []string{"request.pending", "renewal.json", "device.seed", c.Alias() + ".conf", c.Alias() + ".known_hosts"} {
+	for _, name := range []string{"request.pending", "renewal.json", "device.seed", "ssh-config", c.Alias() + ".conf", c.Alias() + ".known_hosts"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
 			return Config{}, errors.New("existing enrollment files conflict with requested activation")
 		}
@@ -312,10 +312,10 @@ func importAssignment(ctx context.Context, dir, path string) error {
 	if err != nil || len(raw) > 16384 {
 		return errors.New("cannot read operator configuration")
 	}
-	return finishAssignment(ctx, dir, raw)
+	return finishAssignment(ctx, dir, raw, false)
 }
 
-func finishAssignment(ctx context.Context, dir string, raw []byte) error {
+func finishAssignment(ctx context.Context, dir string, raw []byte, interactive bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -327,6 +327,7 @@ func finishAssignment(ctx context.Context, dir string, raw []byte) error {
 	if err := profile(c, dir, exe); err != nil {
 		return fmt.Errorf("assignment verified, retry miso login to write SSH settings: %w", err)
 	}
-	fmt.Println("Verified", c.Alias()+". Run miso open to connect.")
+	fmt.Println("Verified", c.Alias()+". Run miso ssh to connect.")
+	setupAlias(c, dir, interactive)
 	return nil
 }

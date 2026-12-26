@@ -146,14 +146,15 @@ GOPRIVATE=github.com/your-org go install github.com/your-org/workstations/cmd/mi
 
 Connect to the company tailnet on the Mac and run your team's install command. Put the Go binary directory on PATH. Check `command -v miso` and `miso --help`. First enrollment can create a billable VM.
 
-In an interactive terminal run the following command.
+In an interactive terminal, enroll once and then connect.
 
 ```sh
-miso open
+miso machine create
+miso ssh
 ```
 
-Discovery runs automatically when no assignment or managed pin exists. Check the tailnet, your login and controller. Compare the fingerprint with the operator’s trusted copy. Type `yes` for a matching tagged controller. For an untagged `miso-team`, paste the full digest from your operator. Decline if anything differs. With a managed pin, approve the billable VM when prompted. Wait for the connection.
+Discovery runs automatically when no assignment or managed pin exists. Check the tailnet, your login and controller. Compare the fingerprint with the operator’s trusted copy. Type `yes` for a matching tagged controller. For an untagged `miso-team`, paste the full digest from your operator. Decline if anything differs. With a managed pin, `machine create` requests the billable VM directly. See [SSH and automatic wake](../README.md#ssh-and-automatic-wake) for the optional shortcut and billing controls.
 
 Run `hostname` in the remote shell and `exit` to return. Try [sharing a port](../README.md#share-a-vm-port-with-teammates) using a sample app. Close the preview and idle sessions. Verify hibernation and resume, then check a second user's isolation and [certificate renewal](rotation.md) before wider rollout.
 
-If interrupted, repeat `miso open` on the same Mac. For a separate provisioning step use `miso machine create`. Check power with `miso status` from the Mac. Scripts and `miso open --wait` cannot create an assignment implicitly. For discovery, access or assignment errors, see [troubleshooting](enrollment.md#developer-experience).
+If interrupted during enrollment, repeat `miso machine create` on the same Mac. For a combined interactive setup and shell use `miso open`. Check power with `miso status` from the Mac. Scripts and `miso open --wait` cannot create an assignment implicitly. For discovery, access or assignment errors, see [troubleshooting](enrollment.md#developer-experience).

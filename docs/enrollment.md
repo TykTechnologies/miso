@@ -2,7 +2,7 @@
 
 ## Developer experience
 
-Connect your Mac to the company tailnet. Run `miso open` in a terminal. It enrolls a new Mac and connects to the VM. Repeat it to reconnect. The guest service is included in the VM image. The VM stays off the tailnet. A new VM boots during provisioning. Checking an existing assignment leaves its power state alone. A new device cannot automatically take over an existing VM.
+Connect your Mac to the company tailnet. Run `miso machine create` once, then `miso ssh` whenever you want to connect. [SSH can resume your machine](../README.md#ssh-and-automatic-wake) by default, including on editor reconnects. The optional `ssh miso` shortcut uses the same setting. The guest service is included in the VM image. The VM stays off the tailnet. A new VM boots during provisioning. Checking an existing assignment leaves its power state alone. A new device cannot automatically take over an existing VM.
 
 | What you see | What to do |
 |---|---|

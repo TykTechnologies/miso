@@ -9,6 +9,8 @@ Choose where the editor, code and agent should live. You do not need a Claude ac
 
 On the Mac, connect to your company tailnet and run `miso status`. If you have no assignment yet, follow [first login](../README.md#connect-your-mac).
 
+SSH commands can wake your assigned VM and start compute billing. For agents that should only use a running VM, set `miso config set ssh.auto_wake never` and wake explicitly with `miso open --wait`. See [SSH settings](../README.md#ssh-and-automatic-wake).
+
 ## A. Run the entire agent on Linux
 
 **Mac**

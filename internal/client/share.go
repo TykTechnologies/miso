@@ -220,6 +220,7 @@ func share(ctx context.Context, c Config, dir, exe, port string, plainHTTP bool)
 	socket := filepath.Join(tmp, "ssh")
 	run, cancel := context.WithCancelCause(ctx)
 	cmd := exec.CommandContext(run, "/usr/bin/ssh", shareArgs(c, dir, socket, port)...)
+	cmd.Env = append(os.Environ(), "MISO_SSH_NO_WAKE=1")
 	cmd.Stderr = os.Stderr
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 2 * time.Second

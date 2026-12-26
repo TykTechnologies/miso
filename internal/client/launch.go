@@ -46,8 +46,8 @@ func parse(args []string) (operation, error) {
 			if len(args) == 3 && args[1] == "show" && args[2] == "--effective" {
 				return operation{action: "config", mode: "effective"}, nil
 			}
-			if len(args) == 4 && args[1] == "set" && (args[2] == "idle-timeout" || args[2] == "hibernation.idle_timeout") && args[3] != "" {
-				return operation{action: "config", mode: "set", args: args[3:]}, nil
+			if len(args) == 4 && args[1] == "set" && (args[2] == "idle-timeout" || args[2] == "hibernation.idle_timeout" || args[2] == "ssh.auto_wake") && args[3] != "" {
+				return operation{action: "config", mode: "set", args: args[2:]}, nil
 			}
 		case "hold":
 			if len(args) == 2 {
@@ -105,6 +105,9 @@ func parse(args []string) (operation, error) {
 			}
 			return operation{}, errors.New("usage: miso share <port> [--http] (1–65535)")
 		case "ssh":
+			if len(args) == 1 {
+				return operation{action: "ssh"}, nil
+			}
 			if len(args) >= 3 && args[1] == "--" && args[2] != "" {
 				return operation{action: "ssh", args: args[2:]}, nil
 			}
@@ -190,8 +193,10 @@ func Launch(ctx context.Context, args []string, publicEnrollment string) error {
 	if op.action == "discover" {
 		return showDiscovery(ctx, os.Stdout)
 	}
-	firstOpen := op.interactiveOpen(term.IsTerminal(int(os.Stdin.Fd())) &&
-		term.IsTerminal(int(os.Stdout.Fd())) && term.IsTerminal(int(os.Stderr.Fd())))
+	interactive := term.IsTerminal(int(os.Stdin.Fd())) &&
+		term.IsTerminal(int(os.Stdout.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
+	firstOpen := op.interactiveOpen(interactive)
+	enrolledNow := false
 	var local preferencesFile
 	if op.action == "open" || (op.action == "config" && op.mode != "effective") {
 		path, err := preferencesPath()
@@ -246,9 +251,10 @@ func Launch(ctx context.Context, args []string, publicEnrollment string) error {
 			return e
 		}
 		if op.action == "create" {
-			return finishAssignment(ctx, home, raw)
+			return finishAssignment(ctx, home, raw, interactive && op.mode == "")
 		}
 		// Continue directly into the normal open path, including profile checks.
+		enrolledNow = true
 		dir = home
 		c, err = activateRequest(ctx, dir, raw, verifyRenewal)
 	}
@@ -273,6 +279,9 @@ func Launch(ctx context.Context, args []string, publicEnrollment string) error {
 	if op.action == "login" {
 		if err = profile(c, dir, exe); err != nil {
 			return err
+		}
+		if op.mode == "" {
+			setupAlias(c, dir, false)
 		}
 	}
 	if op.mode == "--install-key" {
@@ -306,10 +315,28 @@ func Launch(ctx context.Context, args []string, publicEnrollment string) error {
 	case "config":
 		return api.showPolicy(ctx, os.Stdout, local.Hibernation)
 	case "ssh-proxy":
-		return api.Proxy(ctx, os.Stdin, os.Stdout)
+		if os.Getenv("MISO_SSH_NO_WAKE") == "1" {
+			return api.Proxy(ctx, os.Stdin, os.Stdout)
+		}
+		path, e := preferencesPath()
+		if e != nil {
+			return e
+		}
+		p, e := loadPreferences(path)
+		if e != nil {
+			return e
+		}
+		mode := "always"
+		if p.SSH != nil {
+			mode = p.SSH.AutoWake
+		}
+		return api.proxyWithWake(ctx, dir, os.Stdin, os.Stdout, mode, confirmSSHStart)
 	case "open", "ssh":
 		if err = profile(c, dir, exe); err != nil {
 			return err
+		}
+		if enrolledNow {
+			setupAlias(c, dir, true)
 		}
 		if op.action == "open" {
 			if op.needsIDEProfile() {

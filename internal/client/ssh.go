@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,7 +81,49 @@ func profile(c Config, dir, exe string) error {
     ProxyCommand "%[4]s" ssh-proxy %[1]s
 Host *
 `
-	return pin(profilePath(c, dir), []byte(fmt.Sprintf(template, alias, dir, known, exe)))
+	canonical := fmt.Sprintf(template, alias, dir, known, exe)
+	return pin(profilePath(c, dir), []byte(canonical))
+}
+
+func shortProfile(c Config, dir string) error {
+	raw, err := os.ReadFile(profilePath(c, dir))
+	if err != nil {
+		return err
+	}
+	canonical, alias := string(raw), c.Alias()
+	// The short name is opt-in via an Include, outside the existing *.conf
+	// glob. Preserve the generation-bound host key and proxy arguments.
+	short := strings.Replace(canonical, "Host "+alias+"\n", "Host miso\n    ConnectTimeout 600\n", 1)
+	return pin(filepath.Join(dir, "ssh-config"), []byte(short))
+}
+
+// Only offer to create a new file. Existing SSH configs may contain other
+// Includes, Match rules or an unrelated host already named miso.
+func offerAlias(dir string, in io.Reader, out io.Writer) {
+	const include = "Include ~/" + identityDir + "/ssh-config"
+	sshDir := filepath.Join(filepath.Dir(dir), ".ssh")
+	path := filepath.Join(sshDir, "config")
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintln(out, "Optional: for ssh miso, if the name is free, put "+include+" first in ~/.ssh/config.")
+		return
+	}
+	fmt.Fprint(out, "Enable optional ssh miso by creating ~/.ssh/config with "+include+"? Type yes to enable [no]: ")
+	if confirmAnswer(in, "yes") != nil {
+		return
+	}
+	if err := os.Mkdir(sshDir, 0700); err != nil && !errors.Is(err, os.ErrExist) || securePath(sshDir, true) != nil || pin(path, []byte(include+"\n")) != nil {
+		fmt.Fprintln(out, "Could not enable the shortcut. Use miso ssh.")
+	}
+}
+
+func setupAlias(c Config, dir string, interactive bool) {
+	if err := shortProfile(c, dir); err != nil {
+		fmt.Fprintln(os.Stderr, "Optional ssh miso profile unavailable. Use miso ssh.", err)
+		return
+	}
+	if interactive {
+		offerAlias(dir, os.Stdin, os.Stderr)
+	}
 }
 
 // IDEs resolve aliases through the user's OpenSSH configuration. Verify the
@@ -90,14 +133,18 @@ func checkIDEProfile(c Config, dir string) error {
 }
 
 func compareIDEProfile(c Config, dir, config string) error {
+	return compareSSHProfile(c, dir, config, c.Alias())
+}
+
+func compareSSHProfile(c Config, dir, config, host string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	resolve := func(path string) (map[string][]string, error) {
+	resolve := func(path, target string) (map[string][]string, error) {
 		args := []string{"-G"}
 		if path != "" {
 			args = append(args, "-F", path)
 		}
-		cmd := exec.CommandContext(ctx, "/usr/bin/ssh", append(args, c.Alias())...)
+		cmd := exec.CommandContext(ctx, "/usr/bin/ssh", append(args, target)...)
 		cmd.WaitDelay = time.Second
 		out, err := cmd.Output()
 		if err != nil {
@@ -114,14 +161,14 @@ func compareIDEProfile(c Config, dir, config string) error {
 		}
 		return values, nil
 	}
-	want, err := resolve(profilePath(c, dir))
+	want, err := resolve(profilePath(c, dir), c.Alias())
 	if err != nil {
 		return err
 	}
 	if len(want["proxycommand"]) != 1 || len(want["identityfile"]) != 1 || len(want["hostkeyalias"]) != 1 {
 		return errors.New("incomplete pinned workstation SSH profile")
 	}
-	got, err := resolve(config)
+	got, err := resolve(config, host)
 	if err != nil {
 		return err
 	}

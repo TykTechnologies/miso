@@ -8,14 +8,15 @@ Miso is an open-source project from [ProbeLabs](https://github.com/probelabs). B
 
 ## Install on macOS
 
-Connect to your company network in Tailscale. Use [Go 1.27.4 or newer](go.mod) and have your operator’s controller fingerprint ready. The first interactive open can create a billable VM.
+Connect to your company network in Tailscale. Use [Go 1.27.4 or newer](go.mod) and have your operator’s controller fingerprint ready. Creating your first machine starts billing.
 
 ```sh
 go install github.com/probelabs/miso/cmd/miso@latest
-miso open
+miso machine create
+miso ssh
 ```
 
-On a new Mac, [verify the controller](#connect-your-mac) when prompted. Leave the terminal open while Miso provisions your VM and connects. On later visits, use the same `miso open` command to resume and reconnect. The Linux guest service comes with the VM image. Only the controller joins Tailscale on the AWS side.
+On a new Mac, [verify the controller](#connect-your-mac) when prompted. Wait for provisioning to finish. From then on, use `miso ssh` to resume and connect. No SSH config changes are required. The Linux guest service comes with the VM image. Only the controller joins Tailscale on the AWS side.
 
 If your shell cannot find `miso`, add the directory printed by `go env GOBIN` or, if empty, `$(go env GOPATH)/bin` to PATH. If your team distributes a managed build, use its install command instead.
 
@@ -72,11 +73,11 @@ Replace `3000` with your VM app's port in both the check and the share command. 
 
 ## Connect your Mac
 
-Run `miso open` in a terminal. For an explicit SSH shell use `miso open --ssh`. Both can enroll the Mac on first use.
+Run `miso machine create` once in a terminal. You can also use `miso open` for combined interactive enrollment and connection.
 
 1. Check your Tailscale login, network and controller against your operator’s instructions. Compare the certificate fingerprint with a copy supplied independently by the operator.
-2. For a tagged controller, type `yes` only if those details match. For an untagged `miso-team`, paste the full SHA-256 fingerprint from the operator. A managed installation already has the pin and asks you to approve the billable VM.
-3. Wait for the shell. Run `hostname` on the VM and `exit` to return to your Mac. Use `miso status` on the Mac to check power without waking the VM.
+2. For a tagged controller, type `yes` only if those details match. For an untagged `miso-team`, paste the full SHA-256 fingerprint from the operator. A managed installation already has the pin. Running `miso machine create` with that pin requests the VM directly.
+3. After enrollment, run `miso ssh`. Run `hostname` on the VM and `exit` to return to your Mac. Use `miso status` on the Mac to check power without waking the VM.
 
 If interrupted, repeat the command on the same Mac. Keep your keys and the executable path intact. Miso remembers the controller and stops on unexpected identity changes.
 
@@ -90,17 +91,35 @@ For deployments with manual assignment, run `miso login` and follow the printed 
 
 ```sh
 miso status
-miso open --ssh
+miso ssh
 ```
 
 Use [Claude Code in tmux or on the Mac with Linux tests](docs/claude-code.md). You sign in to Claude on the machine running it. No agent account is required for Miso. See [identity and enrollment](docs/enrollment.md) for the current checks and the self-service rollout.
 
-An explicit open wakes the workstation. Status checks leave it asleep. The controller selects the machine from the device assignment. The CLI accepts no target instance ID.
+### SSH and automatic wake
+
+Use `miso ssh` for a shell or `miso ssh -- id -un` for one command. Both use your assigned machine’s pinned profile. SSH can wake that VM and start compute billing. It cannot provision another VM. Status checks and `miso share` leave a sleeping machine asleep.
+
+| Mac preference | When your VM is asleep |
+| --- | --- |
+| `miso config set ssh.auto_wake always` (default) | SSH waits for resume. Background editor reconnects can also start billing. |
+| `miso config set ssh.auto_wake ask` | Type `yes` in the foreground terminal. Unattended reconnects fail closed. |
+| `miso config set ssh.auto_wake never` | Run `miso open --wait` explicitly before SSH. |
+
+**Optional OpenSSH shortcut.** The Go install only installs the binary. During interactive enrollment, Miso offers to create a new SSH config if you have none. If you already have a config, Miso leaves it alone. To enable `ssh miso` on an enrolled Mac, run `miso login` to prepare the shortcut, check that the name is free, and put this line first in `~/.ssh/config`.
+
+```sshconfig
+Include ~/.miso/ssh-config
+```
+
+Check `ssh -G miso` for your assigned HostKeyAlias, strict host key checking and Miso ProxyCommand. Remove the Include to disable the shortcut. Both SSH routes use the same wake setting.
+
+### Other commands
 
 | Task | Mac command |
 | --- | --- |
 | Wake and wait for readiness | `miso open --wait` |
-| Check the remote user on a running machine | `miso ssh -- id -un` |
+| Check the remote user | `miso ssh -- id -un` |
 | Attach directly to a named Herdr session | `miso open --herdr-ssh --session work` |
 | Open Orca and select your SSH host | `miso open --orca` |
 | Browse the remote workspace in VS Code | `miso open --vscode` |
