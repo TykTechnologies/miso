@@ -16,7 +16,7 @@ SSH commands can wake your assigned VM and start compute billing. For agents tha
 **Mac**
 
 ```sh
-miso open --ssh
+miso ssh
 ```
 
 **VM** — use an existing project you are authorized to work on. This example uses an example Go checkout under `/data/work/project`. Substitute your project path and test packages. Give each concurrent writer its own Git worktree and tmux session.
@@ -44,13 +44,13 @@ Apply the model settings below on Linux. Start Claude Code in this session and t
 
 > Check the branch first. Run only `go test -count=1 ./...` here. Show the result and leave the files unchanged.
 
-Press **Ctrl+B**, release both keys, then press **D**. Exit the SSH shell. To return, run `miso open --ssh` on the Mac and `tmux attach -t project` on Linux. A prompt requiring your approval waits for you. Inspect the existing session before restarting a job.
+Press **Ctrl+B**, release both keys, then press **D**. Exit the SSH shell. To return, run `miso ssh` on the Mac and `tmux attach -t project` on Linux. A prompt requiring your approval waits for you. Inspect the existing session before restarting a job.
 
 When finished, exit Claude and close each finished tmux shell with `exit`. Check `tmux ls`. Detached shells can keep the VM running. For an individual temporary sign-in use `claude auth logout` on the same host and in the same configuration directory.
 
 ## B. Keep Claude on the Mac and offload builds
 
-No VM Claude login is needed. Your Mac editor and Claude file tools stay local. First wake the workstation and confirm which version is present.
+No VM Claude login is needed. Your Mac editor and Claude file tools stay local. The example explicitly wakes the VM before checking the checkout. Skip `miso open --wait` if the VM is already ready. For a single authorized command, `miso ssh -- PROGRAM` can wake it directly.
 
 ```sh
 miso open --wait

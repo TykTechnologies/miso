@@ -8,10 +8,10 @@ Miso is an open-source project from [ProbeLabs](https://github.com/probelabs). B
 
 ## Install on macOS
 
-Connect to your company network in Tailscale. Use [Go 1.27.4 or newer](go.mod) and have your operator’s controller fingerprint ready. Creating your first machine starts billing.
+Use the tested revision below for discovery and automatic SSH wake. Connect to your company network in Tailscale. Use [Go 1.27.4 or newer](go.mod) and have your operator’s controller fingerprint ready. Creating your first machine starts billing.
 
 ```sh
-go install github.com/probelabs/miso/cmd/miso@latest
+go install github.com/probelabs/miso/cmd/miso@dee0f921d7ea
 miso machine create
 miso ssh
 ```
@@ -41,7 +41,7 @@ miso ssh -- git -C /data/work/project status
 
 Use `miso share` for a temporary preview of an **HTTP app** running on the VM. It forwards traffic through your Mac over SSH. The VM needs no public address or Tailscale installation. This command supports web apps only. For the available flags, run `miso share --help`.
 
-**1. Start the app on the VM.** From your Mac, run `miso open --ssh`. In the remote shell, start your app on `127.0.0.1:3000`. For a standalone demo with Python 3, serve a temporary directory containing one test page.
+**1. Start the app on the VM.** From your Mac, run `miso ssh`. In the remote shell, start your app on `127.0.0.1:3000`. For a standalone demo with Python 3, serve a temporary directory containing one test page.
 
 ```sh
 preview=$(mktemp -d) && printf '%s\n' 'Hello from Miso' > "$preview/index.html" &&
@@ -81,7 +81,7 @@ Run `miso machine create` once in a terminal. You can also use `miso open` for c
 
 If interrupted, repeat the command on the same Mac. Keep your keys and the executable path intact. Miso remembers the controller and stops on unexpected identity changes.
 
-**Optional commands.** `miso machine discover` inspects the controller without enrolling or saving a pin. `miso machine create` enrolls without opening a shell. Scripts, editor flags and `miso open --wait` need an existing assignment. For unattended provisioning see [managed pins and automatic enrollment](docs/organization.md#choose-how-developers-install-miso).
+**Optional discovery.** `miso machine discover` inspects the controller without enrolling or saving a pin. Scripts, editor flags and `miso open --wait` need an existing assignment. For unattended provisioning see [managed pins and automatic enrollment](docs/organization.md#choose-how-developers-install-miso).
 
 ### Manual enrollment
 
@@ -112,7 +112,7 @@ Use `miso ssh` for a shell or `miso ssh -- id -un` for one command. Both use you
 Include ~/.miso/ssh-config
 ```
 
-Check `ssh -G miso` for your assigned HostKeyAlias, strict host key checking and Miso ProxyCommand. Remove the Include to disable the shortcut. Both SSH routes use the same wake setting.
+Check `ssh -G miso` for your assigned HostKeyAlias, strict host key checking and Miso ProxyCommand. Remove the Include to disable the shortcut. Both SSH routes use the same wake setting. It applies locally on the next connection. After editing an idle schedule, run `miso config sync` separately. SSH does not sync hibernation settings.
 
 ### Other commands
 
@@ -126,7 +126,22 @@ Check `ssh -G miso` for your assigned HostKeyAlias, strict host key checking and
 | Reserve extra time for a break | `miso hold 2h` |
 | Request guarded sleep | `miso hibernate` |
 
-For clients that import OpenSSH hosts, put `Include ~/.miso/*.conf` before matching rules in `~/.ssh/config`. Check the assigned alias and host key. Multiple terminals and agents share the same VM, ports and Docker daemon.
+## Editor setup
+
+For a terminal, use `miso ssh` directly. The optional `ssh miso` shortcut and the host used by editor launchers are separate.
+
+| How you connect | What to configure on your Mac |
+| --- | --- |
+| `miso ssh`, `miso ssh -- PROGRAM` or `miso open --herdr-ssh` | Nothing in `~/.ssh/config`. Miso supplies a private profile. |
+| `ssh miso` | Opt in to `Include ~/.miso/ssh-config` for the short name. |
+| Orca, VS Code Remote SSH, local Herdr or Claude Desktop | Import the assigned host from `~/.miso/*.conf` using the steps below. |
+
+1. Run `miso login` on the enrolled Mac. It prepares the profiles and checks your assignment without waking the VM.
+2. Check the `Host` line in your assigned `.conf` file. If that file is already included, keep the existing entry. Otherwise put `Include ~/.miso/*.conf` near the top of `~/.ssh/config`, before matching wildcard rules. Import only trusted Miso files. Avoid importing the same file twice.
+3. Run `ssh -G YOUR_ASSIGNED_HOST` with the name from step 2. Verify the user is `dev`, the host key alias matches that assignment, strict checking is enabled and the proxy points to your installed Miso binary. If settings conflict, use `miso ssh` until you resolve them. Keep host key checking enabled.
+4. Run the launcher and select that assigned name in the editor. An explicit `miso open` can start the VM even with SSH auto-wake disabled. Later editor reconnects use your SSH wake preference.
+
+If your editor times out during resume, run `miso open --wait` on the Mac and reconnect once it reports ready. All terminals, editors and agents share one VM, its ports and its Docker daemon.
 
 On Linux, keep projects under `/data/work`. In a Go checkout, use `miso-guest run -- go test ./...` for a non-interactive test that can continue after disconnect. Save the job ID and log path, then check the log on return. Close idle sessions and stop unused containers when finished. The reference policy waits 30 idle minutes plus five minutes of grace. Save work regularly because resume can result in a cold boot.
 

@@ -6,7 +6,7 @@ Connect your Mac to the company tailnet. Run `miso machine create` once, then `m
 
 | What you see | What to do |
 |---|---|
-| No assignment in a script or editor | Run `miso open` in a terminal first or use [explicit enrollment](organization.md#automatic-approval-for-agents). |
+| No assignment in a script or editor | Run `miso machine create` once in a terminal or use [explicit enrollment](organization.md#automatic-approval-for-agents). |
 | Waiting for assignment | Leave the CLI running. After an interruption or 15 minutes without progress, rerun the same command on the same Mac. |
 | No controller or multiple candidates | Confirm the company tailnet and run `miso machine discover`. Ask your operator to check controller visibility, tags and grants. |
 | Controller or certificate changed | Stop and confirm the deployment with your operator. Keep your existing keys and assignment. |
@@ -15,6 +15,9 @@ Connect your Mac to the company tailnet. Run `miso machine create` once, then `m
 | Assignment conflict | Keep your existing keys. Verify a device change or replacement with the operator. |
 | Capacity reached | No new machine was allocated. Ask the operator about capacity before retrying. |
 | Access denied | Verify the corporate Tailscale account, device validity and access grant. |
+| `ssh miso` cannot resolve the name | Use `miso ssh` directly. See the [optional shortcut](../README.md#ssh-and-automatic-wake). |
+| A launcher reports conflicting SSH settings | Verify the assigned host using [editor setup](../README.md#editor-setup). |
+| A sleeping machine resumes unexpectedly | Check editor reconnects. To require an explicit open, run `miso config set ssh.auto_wake never`. |
 | Device certificate nearing expiry | Follow [renewal](rotation.md). |
 
 ## Controller trust

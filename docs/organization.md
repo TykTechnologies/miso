@@ -41,10 +41,10 @@ Review and record the selected commit. Edit [the copied profile](../profile.exam
 
 ## Choose how developers install Miso
 
-For most teams, everyone installs the same public CLI. No private installer repository, AWS credentials on Macs or new inbound ports are required.
+Distribute this tested public CLI revision to everyone on the team. It includes discovery and SSH wake. Keep the executable at the same path when upgrading an enrolled Mac. No private installer repository, AWS credentials on Macs or new inbound ports are required.
 
 ```sh
-go install github.com/probelabs/miso/cmd/miso@latest
+go install github.com/probelabs/miso/cmd/miso@dee0f921d7ea
 ```
 
 ### Configure Tailscale discovery
@@ -154,6 +154,8 @@ miso ssh
 ```
 
 Discovery runs automatically when no assignment or managed pin exists. Check the tailnet, your login and controller. Compare the fingerprint with the operator’s trusted copy. Type `yes` for a matching tagged controller. For an untagged `miso-team`, paste the full digest from your operator. Decline if anything differs. With a managed pin, `machine create` requests the billable VM directly. See [SSH and automatic wake](../README.md#ssh-and-automatic-wake) for the optional shortcut and billing controls.
+
+For a normal shell no SSH configuration is needed. For Orca, VS Code, local Herdr or Claude Desktop, follow [editor setup](../README.md#editor-setup) to import the assigned host.
 
 Run `hostname` in the remote shell and `exit` to return. Try [sharing a port](../README.md#share-a-vm-port-with-teammates) using a sample app. Close the preview and idle sessions. Verify hibernation and resume, then check a second user's isolation and [certificate renewal](rotation.md) before wider rollout.
 
