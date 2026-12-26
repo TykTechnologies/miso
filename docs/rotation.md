@@ -1,10 +1,20 @@
 # Renew a workstation device certificate
 
+## On the assigned Mac
+
 The CLI warns on standard error during normal use starting ten days before the device certificate expires and thirty days before the controller certificate expires. These are local warnings. They cannot monitor an unused Mac, the Tailscale node keys, guest certificates or the telemetry credential. Track those dates separately. A warning alone does not renew a certificate.
 
 Run `miso login --renew` on the assigned Mac. Send only the resulting `renewal.json` over the approved internal channel. Verify the employee is still authorized and confirm the stable tailnet, user ID and device node independently. A renewal keeps the same device key. For a lost device or changed key, stop and use the reviewed replacement process.
 
-Before maintenance, arrange downtime and confirm there are no active jobs or sessions. Stop the provisioning timer, worker and controller. Verify the worker has released its lock, no pending or incomplete provisioning journal exists, and all bootstrap grants are closed. Preserve a protected rollback copy. Work on verified offline copies in a private directory. Use the deployment's matching operator tools.
+## Choose the operator procedure
+
+| Assignment | Procedure |
+| --- | --- |
+| Shared AWS team with S3 exchange | Keep the public renewal request and escalate to the deployment operator. The file replacement steps below do not update the S3 exchange. This repository has no end-to-end team renewal command. |
+| [Mounted filesystem exchange](provisioner.md) | Follow [dynamic assignment](#dynamic-assignment) with both services stopped. |
+| Fixed seat in controller configuration | Follow [static assignment](#static-assignment). |
+
+For the filesystem and fixed-seat procedures, arrange downtime and confirm there are no active jobs or sessions. Stop the provisioning timer, worker and controller. Verify the worker has released its lock, no pending or incomplete provisioning journal exists, and all bootstrap grants are closed. Preserve a protected rollback copy. Work on verified offline copies in a private directory. Use the deployment's matching operator tools.
 
 ## Dynamic assignment
 
