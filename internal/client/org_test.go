@@ -82,3 +82,41 @@ func TestReadPrecreatedProfileOption(t *testing.T) {
 		}
 	}
 }
+
+func TestOrgSpendInputs(t *testing.T) {
+	for _, bad := range []string{
+		"spend --dir a --profile b", "spend --month", "spend --month 2024-01 --month 2024-02",
+		"spend --days 1", "spend --controller i-123", "spend --seat dev01",
+		"spend --days 1 --controller a --guard b --seat c --month 2024-01",
+		"spend --days 1 --controller a --guard b --seat c --assignment demo:g1",
+		"spend --profile a --profile b", "spend --assignment --month", "spend --approve x",
+		"status --assignment s:g1", "status --profile a", "init --month 2024-01", "deploy --approve x --month 2024-01",
+	} {
+		if _, err := parse(strings.Fields("org " + bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	t.Setenv("AWS_PROFILE", "invalid-do-not-use")
+	t.Setenv("HOME", "")
+	p := filepath.Join(t.TempDir(), "site.json")
+	if err := os.WriteFile(p, []byte(`{"account":"123456789012","domain":"example.org","pilot_login":"ops@example.org","primary":"10.90.40.0/24","team":"10.90.41.0/24"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for args, want := range map[string]string{
+		"--days 0 --controller a --guard b --seat c": "--days",
+		"--days 8 --controller a --guard b --seat c": "--days",
+		"--days 1 --controller i-11111111111111111 --guard i-22222222222222222 --seat a:i-33333333333333333:standard --seat a:i-44444444444444444:standard": "unique",
+		"--month 2024-13": "YYYY-MM",
+		"--assignment alpha:g1 --assignment alpha:g1": "duplicate",
+		"--assignment controller:team":                "ambiguous",
+	} {
+		op, err := parse(append([]string{"org", "spend", "--profile", p}, strings.Fields(args)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err = runOrg(t.Context(), op, &out); err == nil || !strings.Contains(err.Error(), want) || out.Len() != 0 {
+			t.Fatalf("%q: %v, %s", args, err, out.String())
+		}
+	}
+}
