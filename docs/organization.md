@@ -1,124 +1,98 @@
 # Set up Miso for your organization
 
-The operator deploys the service once. Developers install a Mac CLI, connect to the company tailnet and request a workstation. Each developer owns one private Linux VM. The controller authenticates devices and relays SSH. A separate worker provisions VMs. Only the controller joins Tailscale.
+**Already have a controller?** Send developers straight to [install and connect](../README.md#install-on-macos). They need company Tailscale access and a controller fingerprint. You handle AWS, the Linux image and the controller once.
+
+This walkthrough is for an operator creating a **new shared deployment**. You will finish with one developer connecting from a Mac, hibernating their workstation and reconnecting to the same machine. Start with a single eligible user.
+
+| Stage | Where you work | Done when |
+| --- | --- | --- |
+| [1. Prepare](#prepare-the-operator-workspace) | Operator workstation | You have a private build for your account and network. No AWS resources yet. |
+| [2. Build the infrastructure](aws-setup.md) | AWS CloudFormation and operator shell | The image passes a cold boot and a resume. The private network and egress guard are ready. |
+| [3. Launch the services](team-operations.md) | Operator shell and Tailscale admin | The controller is registered, temporary access is closed and the worker is polling. |
+| [4. Configure access](#choose-how-developers-install-miso) | Tailscale admin and test Mac | Discovery returns the expected controller and certificate. |
+| [5. Verify and roll out](#first-developer-session) | Test Mac and VM | SSH, sleep, resume and isolation checks pass. |
 
 ## Plan the deployment
 
-| Decide before provisioning | Reference setup |
-| --- | --- |
-| AWS account and region | An operator with short-lived AWS credentials in us-east-2. Use the twelve-digit AWS account ID as a string. |
-| Address space | Two distinct unused /24 networks within 10.0.0.0/8. The shared deployment uses the **team** network. |
-| Eligible users | A company email domain, stable tailnet ID, a group of approved users and their own Macs. |
-| Budget | Up to 20 standard workstations. Review the [cost model](costs.md), regional quotas, and the worker's planning limit before launching anything. Set separate AWS billing alerts. |
-| Distribution | Use device management for the public CLI or a small private Go installer to provide a single command. |
+The [reference architecture](../README.md#how-it-works) uses one AWS account and one availability zone in `us-east-2`. There is one Tailscale node in AWS, the controller. A separate worker creates VMs on demand. The [guest service](../internal/guest) comes with the image.
 
-## Configure and deploy once
+- **Capacity.** Up to 20 standard Linux workstations, each with 8 vCPUs, 32 GiB RAM and 300 GiB of encrypted storage across two volumes. Check EC2 quotas for 160 guest vCPUs plus infrastructure and build hosts. Review the [cost model](costs.md) and set independent billing alerts.
+- **Access.** Arrange short-lived AWS operator credentials for CloudFormation, IAM, EC2, networking, S3, Secrets Manager, SSM and deployment checks. Have an operator available to close temporary grants if a session fails. You need Tailscale policy and registration access, a verified stable tailnet ID and an eligible user with an untagged Mac.
+- **Network.** Choose two distinct unused `/24` networks inside `10.0.0.0/8`. Check for overlaps with other routes. Shared workstations use `team`. Review the [allowed outbound destinations](../infra/aws/guard/services.txt) for the repositories, package registries and tools you need.
 
-Install Go 1.27.4 or newer, Git, Python 3.12+ and AWS CLI v2. These first steps only download source and dependencies and create local files. Use a new private workspace and keep the deployment journal on encrypted storage.
+<a name="configure-and-deploy-once"></a>
+
+## Prepare the operator workspace
+
+Install Git, Go 1.27.4+, Python 3.12+ and AWS CLI v2. Use a new directory on private encrypted storage. Keep this shell open through deployment. The commands below only download source and dependencies and create local files.
 
 ```sh
 umask 077
-mkdir "$HOME/miso-operator"
-cd "$HOME/miso-operator"
-git clone https://github.com/probelabs/miso.git
-cd miso
-git rev-parse HEAD
-python3 -m venv ../venv
-. ../venv/bin/activate
-python3 -m pip install boto3 cryptography PyYAML
-export PROFILE="$HOME/miso-operator/profile.json"
-export BUILD="$HOME/miso-operator/build"
-export STATE="$HOME/miso-operator/state"
-cp profile.example.json "$PROFILE"
+export ROOT="$HOME/miso-operator"
+export PROFILE="$ROOT/profile.json" BUILD="$ROOT/build"
+export STATE="$ROOT/state" STAGING="$ROOT/staging"
+mkdir "$ROOT" &&
+  git clone https://github.com/probelabs/miso.git "$ROOT/miso" &&
+  cd "$ROOT/miso" &&
+  git rev-parse HEAD &&
+  python3 -m venv "$ROOT/venv" &&
+  . "$ROOT/venv/bin/activate" &&
+  python3 -m pip install boto3 cryptography PyYAML &&
+  cp profile.example.json "$PROFILE"
 ```
 
-Review and record the selected commit. Edit [the copied profile](../profile.example.json) outside Git. Set `account`, `domain`, `pilot_login`, `primary` and `team`. The optional single-seat flow needs an operator email, so the profile requires an address in your domain even for a team deployment. Keep credentials out of it.
-
-1. Follow [AWS setup](aws-setup.md) from **Build locally** using the variables above. Run the configuration tool once. Keep the source checkout unchanged and use the generated build for the remaining deployment steps. The template default uses the primary network. Explicitly supply the team prefix for a shared installation.
-2. Follow [Prepare the inventory](team-operations.md#prepare-the-inventory) in the generated build. Review the controller, role and worker plans. Applying them creates billable infrastructure. Follow the registration window instructions to connect the controller to the intended tailnet and close the temporary grants.
-3. Limit access to the new controller on TCP 443 and 8443. Grant the same eligible group the application capability `<domain>/miso` on that controller. For `example.org` the capability is `example.org/miso`. Check the effective policy including inherited access. Start with one pilot user. See [identity checks](enrollment.md#how-access-works).
-4. Verify the worker is polling, the controller is reachable and the deployment's temporary IAM access has closed. Keep the state directory and reviewed commit available for [recovery](team-operations.md#recover-interrupted-bootstrap).
-
-## Prepare the public enrollment file
-
-Use the registered controller's **Tailscale IPv4 address**, never its AWS subnet address. Check the address, tailnet, controller identity and certificate fingerprint independently against the reviewed deployment. From the operator shell, set `CONTROLLER_IP` to the verified address without a port. The following creates a new file containing only the address and public server certificate.
+Review and record the commit. Edit `$PROFILE` outside the checkout. Replace the example values in [profile.example.json](../profile.example.json). Keep `account` as a 12-digit string. Use a lowercase `domain` and an address in that domain for `pilot_login`. The profile requires this address even when you only deploy the shared service. Keep credentials out of this file.
 
 ```sh
-export ENROLLMENT="$HOME/miso-operator/enrollment.json"
-python3 - <<'PY'
-import ipaddress, json, os, pathlib, ssl
-ip = ipaddress.IPv4Address(os.environ["CONTROLLER_IP"])
-if ip not in ipaddress.ip_network("100.64.0.0/10"):
-    raise ValueError("Expected a Tailscale IPv4 address")
-pins = pathlib.Path(os.environ["STATE"]) / "config" / "controller-pins.json"
-cert = json.loads(pins.read_text())["front"]
-if cert.count("-----BEGIN ") != 1:
-    raise ValueError("Expected exactly one public certificate")
-ssl.PEM_cert_to_DER_cert(cert)
-with open(os.environ["ENROLLMENT"], "x") as out:
-    json.dump({"address": f"{ip}:443", "server_ca_pem": cert}, out)
-PY
+python3 tools/configure.py "$PROFILE" "$BUILD" &&
+  cd "$BUILD" &&
+  python3 tools/deploy_team.py --help
 ```
 
-Never distribute the state directory, `relay.json`, AWS credentials or private keys. This file establishes which controller the CLI trusts. The controller still checks each user's device and permission.
+The configuration tool exports the committed Git tree and substitutes your profile. It rejects an existing build directory. Keep the original checkout, profile and generated files private. Run all remaining operator commands from **`$BUILD`**. In a new shell restore the variables, activate the same virtual environment and return to that directory.
+
+**Next, [prepare AWS and qualify the image](aws-setup.md).** That guide leads into [controller and worker deployment](team-operations.md). Read the registration steps below before starting the controller’s timed registration window.
+
+<a name="prepare-the-public-enrollment-file"></a>
+<a name="option-a--public-cli-with-device-management"></a>
+<a name="option-b--one-company-install-command"></a>
 
 ## Choose how developers install Miso
 
-### Option A — Public CLI with device management
+Use the [public CLI](../README.md#install-on-macos) with interactive discovery for most teams. The pinned client supports automatic discovery and SSH wake. A private installer is optional. For preconfigured fleets, [distribute a managed pin](managed-install.md). For automation, see [unattended enrollment](#automatic-approval-for-agents).
 
-Use your authenticated management system to install the file as `/etc/miso/enrollment.json` on each eligible Mac. Use root ownership for both directory and file with modes 0755 and 0644 respectively. Send developers this command.
+### Configure Tailscale discovery
 
-```sh
-go install github.com/probelabs/miso/cmd/miso@latest
-```
-
-### Option B — One company install command
-
-Create an empty private GitHub repository for your installer and clone it. From its root, set `MODULE` to your actual private module path and `REV` to the reviewed public Miso commit. The example assumes the operator shell and directories from above.
+1. Restrict ownership of [`tag:miso-controller`](https://tailscale.com/docs/features/tags) to trusted administrators. Apply it only to the registered controller. Tagging changes the node identity. Leave developer devices untagged.
+2. Scope [grants](https://tailscale.com/docs/reference/syntax/grants) to your eligible group and this controller. Allow TCP 443 for ordinary access and TCP 8443 for enrollment. Grant that same group the application capability `<domain>/miso` on this destination. For example, the application grant field for `example.org` is `"app":{"example.org/miso":[{}]}`. Check inherited grants too.
+3. On the operator machine, print the fingerprint of the controller’s public **front certificate**. The `PINS` value used to review the deployment hashes a whole file and will be different.
 
 ```sh
-export MODULE=github.com/your-org/workstations
-export REV=$(git -C "$HOME/miso-operator/miso" rev-parse HEAD)
-go mod init "$MODULE"
-mkdir -p cmd/miso
-cp "$ENROLLMENT" cmd/miso/enrollment.json
-cat > cmd/miso/main.go <<'GO'
-package main
-
-import (
-    _ "embed"
-
-    "github.com/probelabs/miso/cli"
-)
-
-//go:embed enrollment.json
-var enrollment string
-
-func main() { cli.Main(enrollment) }
-GO
-gofmt -w cmd/miso/main.go
-go get "github.com/probelabs/miso@$REV"
-go mod tidy
-go build -o "$HOME/miso-operator/miso-check" ./cmd/miso
-"$HOME/miso-operator/miso-check" help --json
+python3 - <<'PY'
+import hashlib, json, os, pathlib, ssl
+pins = pathlib.Path(os.environ["STATE"]) / "config" / "controller-pins.json"
+cert = json.loads(pins.read_text())["front"]
+print(hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest())
+PY
 ```
 
-Review and commit only `go.mod`, `go.sum`, `cmd/miso/main.go` and `cmd/miso/enrollment.json` to the private repository. Grant developers read access and confirm their Git authentication works. Replace both placeholder paths below before sharing.
-
-```sh
-GOPRIVATE=github.com/your-org go install github.com/your-org/workstations/cmd/miso@latest
-```
+On a test Mac connected to your tailnet, install the CLI and run `miso machine discover`. This prints JSON without saving trust or requesting a VM. Verify `tailnet_id`, `node_id` and `address` against your inventory and `sha256` against the 64-character digest above. There should be exactly one visible tagged controller. With no tagged candidate, interactive discovery can also use an untagged node named exactly `miso-team` and requires the full operator fingerprint.
 
 ## First developer session
 
-Connect to the company tailnet on the Mac and run your team's install command. Put the Go binary directory on PATH. Check `command -v miso` and `miso --help`. With authorization for a new billable workstation, run the following commands.
+Give the test user the approved tailnet, controller identity and fingerprint over a trusted internal channel along with the [quickstart](../README.md#install-on-macos). Keep deployment files private. **The first enrollment can create a billable VM.**
+
+1. On the Mac, run `miso machine create` and verify the prompt. Wait for the assignment. If interrupted, retry on the same Mac with the same keys. [Troubleshoot enrollment](enrollment.md#developer-experience).
+2. Run `miso ssh`. In Linux, confirm `id -un` prints `dev` and `systemctl is-active miso-guest.service` prints `active`. Record `hostname`, then `exit`.
+3. On the Mac, run `miso hibernate` on the idle test machine. Use `miso status` to watch it sleep. Run `miso ssh -- hostname` to wake it. Check the same hostname, assignment and EC2 instance ID. Verify the worker created only one guest and closed its bootstrap grants.
+4. Before widening access, check a second eligible user gets a distinct VM. Verify isolation, grant revocation, [credential renewal](rotation.md), budget enforcement and recovery. Keep `$STATE` and the worker’s journal protected for [recovery](team-operations.md#recover-interrupted-bootstrap).
+
+## Automatic approval for agents
+
+Use this only after authorizing a billable VM. Set `TAILNET_ID` from your independently approved inventory. The stable ID is the `tailnet` value in your reviewed `inventory.json`. Never derive the expected value from the active network at runtime.
 
 ```sh
-miso machine create
-miso status
-miso open
+miso machine create --trust=tailnet --tailnet="$TAILNET_ID"
 ```
 
-Run `hostname` in the remote shell and `exit` to return. Try [sharing a port](../README.md#share-a-vm-port-with-teammates) using a sample app. Close the preview and idle sessions. Verify hibernation and resume, then check a second user's isolation and [certificate renewal](rotation.md) before wider rollout.
-
-If interrupted, repeat `miso machine create` on the same Mac. If self-service is missing, check that the installed binary is the company build or the managed file is present. For access or assignment errors, see [troubleshooting](enrollment.md#developer-experience).
+Automatic approval requires a matching stable tailnet ID and exactly one controller with `tag:miso-controller`. A hostname cannot authorize unattended enrollment. Existing assignments and managed pins retain their trust settings. On an identity mismatch, stop and review the controller with the operator.
