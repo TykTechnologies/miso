@@ -1,9 +1,10 @@
 // Package org stages a private operator workspace from a versioned Go install.
-// It does not execute any of the staged files or contact the cloud provider.
+// Init does not execute any of the staged files or contact the cloud provider.
 package org
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,11 +24,18 @@ import (
 const modulePath = "github.com/probelabs/miso"
 
 type Profile struct {
-	Account  string `json:"account"`
-	Domain   string `json:"domain"`
-	Operator string `json:"pilot_login"`
-	Primary  string `json:"primary"`
-	Team     string `json:"team"`
+	AccountLabel     string `json:"account_label,omitempty"`
+	Account          string `json:"account"`
+	Domain           string `json:"domain"`
+	Operator         string `json:"pilot_login"`
+	Primary          string `json:"primary"`
+	Team             string `json:"team"`
+	Namespace        string `json:"namespace,omitempty"`
+	PrimaryHost      string `json:"primary_host,omitempty"`
+	PilotHost        string `json:"pilot_host,omitempty"`
+	OriginalInstance string `json:"original_instance,omitempty"`
+	IsolatedInstance string `json:"isolated_instance,omitempty"`
+	BrontoEU         bool   `json:"bronto_eu,omitempty"`
 }
 
 func (p Profile) validate() error {
@@ -51,7 +59,7 @@ func (p Profile) validate() error {
 			return errors.New("expected distinct primary and team /24 networks within 10.0.0.0/8")
 		}
 	}
-	return nil
+	return p.validateSite()
 }
 
 // Reuse the Go module cache and pin the result to the checksum recorded by
@@ -154,16 +162,20 @@ func stage(root, source, ref, sum string, p Profile) error {
 		"10.90.40", strings.TrimSuffix(p.Primary, ".0/24"),
 		"10.90.41", strings.TrimSuffix(p.Team, ".0/24"),
 	)
+	var renames []string
 	for _, folder := range []string{"internal", "image", "infra", "tools", "packaging"} {
 		err := filepath.WalkDir(filepath.Join(build, folder), func(name string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
+			if p.prefix() != "miso" && (folder == "image" || folder == "packaging") && resourceName.MatchString(d.Name()) {
+				renames = append(renames, name)
+			}
 			if d.IsDir() {
 				return nil
 			}
 			switch filepath.Ext(name) {
-			case ".go", ".sh", ".py", ".yaml", ".service":
+			case ".go", ".sh", ".py", ".yaml", ".service", ".conf", "", ".timer":
 			default:
 				return nil
 			}
@@ -171,7 +183,19 @@ func stage(root, source, ref, sum string, p Profile) error {
 			if err != nil {
 				return err
 			}
-			rendered := subst.Replace(string(data))
+			rel, err := filepath.Rel(build, name)
+			if err != nil {
+				return err
+			}
+			rendered, err := p.renderSite(filepath.ToSlash(rel), subst.Replace(string(data)))
+			if err != nil {
+				return err
+			}
+			if strings.HasPrefix(rendered, "#!") {
+				if err := os.Chmod(name, 0700); err != nil {
+					return err
+				}
+			}
 			if rendered == string(data) {
 				return nil
 			}
@@ -181,6 +205,9 @@ func stage(root, source, ref, sum string, p Profile) error {
 			return err
 		}
 	}
+	if err := p.renameAssets(build, renames); err != nil {
+		return err
+	}
 	profile, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		return err
@@ -188,5 +215,22 @@ func stage(root, source, ref, sum string, p Profile) error {
 	if err = os.WriteFile(filepath.Join(root, "profile.json"), append(profile, '\n'), 0600); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(root, "module.txt"), []byte(ref+" "+sum+"\n"), 0600)
+	return os.WriteFile(filepath.Join(root, "module.txt"), []byte(ref+" "+sum+"\n"+p.stamp()), 0600)
+}
+
+func (p Profile) stamp() string {
+	raw, _ := json.Marshal(p)
+	return fmt.Sprintf("profile-sha256 %x\n", sha256.Sum256(raw))
+}
+
+// CheckWorkspace refuses to mix a new profile with a previously rendered build.
+func CheckWorkspace(root string, p Profile) error {
+	if err := p.validate(); err != nil {
+		return err
+	}
+	info, err := os.ReadFile(filepath.Join(root, "module.txt"))
+	if err != nil || !strings.HasPrefix(string(info), modulePath+"@") || !strings.HasSuffix(string(info), "\n"+p.stamp()) {
+		return errors.New("expected an unchanged org init profile. Initialize a new workspace for different settings")
+	}
+	return nil
 }

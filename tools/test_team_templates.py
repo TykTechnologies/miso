@@ -27,6 +27,20 @@ class TeamTemplates(unittest.TestCase):
                 self.assertEqual("BRONTO_EU=1 bash ./install.sh" in rendered, enabled)
                 self.assertIn("team-exchange.service", rendered)
 
+    def test_template_digest_detects_changes_in_either_state(self):
+        before = team.fleet_digest()
+        for changed in (False, True):
+            original = team.render
+
+            def render(*args, closed=False):
+                body = original(*args, closed=closed)
+                if closed == changed:
+                    body["Description"] = "different"
+                return body
+
+            with patch.object(team, "render", render):
+                self.assertNotEqual(team.fleet_digest(), before)
+
     def test_all_team_slots(self):
         self.assertEqual(len(team.SLOTS), 20)
         for n in range(2, 22):

@@ -9,7 +9,7 @@ import (
 	"golang.org/x/mod/sumdb/dirhash"
 )
 
-var sample = Profile{"987654321098", "dev.example.net", "operator@dev.example.net", "10.90.41.0/24", "10.90.40.0/24"}
+var sample = Profile{Account: "987654321098", Domain: "dev.example.net", Operator: "operator@dev.example.net", Primary: "10.90.41.0/24", Team: "10.90.40.0/24"}
 
 func TestProfile(t *testing.T) {
 	if err := sample.validate(); err != nil {
@@ -69,6 +69,14 @@ func TestStageVerifiedModule(t *testing.T) {
 	}
 	if !strings.Contains(content(filepath.Join(out, "module.txt")), sum) {
 		t.Fatal("missing module record")
+	}
+	if err := CheckWorkspace(out, sample); err != nil {
+		t.Fatal(err)
+	}
+	changed := sample
+	changed.Account = "555555555555"
+	if CheckWorkspace(out, changed) == nil {
+		t.Fatal("accepted edited profile")
 	}
 	if stage(out, src, ref, sum, sample) == nil {
 		t.Fatal("replaced existing build")

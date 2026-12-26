@@ -26,6 +26,18 @@ type operation struct {
 func parse(args []string) (operation, error) {
 	if len(args) > 0 {
 		switch args[0] {
+		case "controller":
+			if len(args) == 2 && args[1] == "serve" {
+				return operation{action: "host", mode: args[0], args: args[1:]}, nil
+			}
+		case "guard":
+			if len(args) == 6 && args[1] == "serve" && args[2] == "--listen" && args[3] != "" && args[4] == "--allow" && args[5] != "" {
+				return operation{action: "host", mode: args[0], args: args[1:]}, nil
+			}
+		case "guest":
+			if len(args) == 2 && args[1] == "serve" || len(args) >= 4 && args[1] == "run" && args[2] == "--" && args[3] != "" {
+				return operation{action: "host", mode: args[0], args: args[1:]}, nil
+			}
 		case "org":
 			return parseOrg(args)
 		case "login", "status":
@@ -184,13 +196,16 @@ func (op operation) interactiveOpen(terminal bool) bool {
 	return op.action == "open" && op.mode == "--ssh" && terminal
 }
 
-func Launch(ctx context.Context, args []string, publicEnrollment string) error {
+func Launch(ctx context.Context, args []string, publicEnrollment string, host func(context.Context, string, []string) error) error {
 	if path, machine, ok := helpTopic(args); ok {
 		return printHelp(os.Stdout, path, machine)
 	}
 	op, err := parse(args)
 	if err != nil {
 		return err
+	}
+	if op.action == "host" {
+		return host(ctx, op.mode, op.args)
 	}
 	if op.action == "org" {
 		return runOrg(ctx, op, os.Stdout)

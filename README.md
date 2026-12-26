@@ -45,7 +45,7 @@ You should land in a Linux shell as `dev`. Check with `uname -s` and `id -un`. U
 
 ## Daily work
 
-Clone your project into `/data/work` on Linux. Miso keeps files on the VM between sessions. It does **no automatic file sync** with your Mac. For a long test, run `miso-guest run -- go test ./...` in the remote Go checkout and save the log path. A regular foreground command can end if SSH disconnects.
+Clone your project into `/data/work` on Linux. Miso keeps files on the VM between sessions. It does **no automatic file sync** with your Mac. For a long test, run `miso guest run -- go test ./...` in the remote Go checkout and save the log path. A regular foreground command can end if SSH disconnects.
 
 | From your Mac | What happens |
 | --- | --- |
@@ -86,7 +86,9 @@ The [image](image/build.sh) includes development tools, Docker and the [guest se
 
 ## Self-hosting
 
-The reference deployment runs in one availability zone in AWS `us-east-2`. It supports up to 20 standard workstations. Operators use the same installed CLI. Start with `miso org init` to prepare a private workspace without cloning the repository. [Follow the deployment guide](docs/organization.md) for the AWS prerequisites, image, controller, worker and first verified connection.
+The reference deployment runs in one availability zone in AWS `us-east-2`. It supports up to 20 standard workstations. [Start with the organization guide](docs/organization.md). The same CLI prepares a private workspace, packages a Linux executable and previews the AWS network. You can do all three without a Git checkout or AWS credentials.
+
+Linux hosts run the same build under different systemd units. The controller runs `miso controller serve`, each VM runs `miso guest serve` and the outbound proxy runs `miso guard serve` with its network policy. Each host keeps its own permissions. The provisioning worker and parts of the AWS installer still use Python.
 
 ## Development and licensing
 

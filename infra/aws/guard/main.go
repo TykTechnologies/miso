@@ -1,17 +1,15 @@
-// Package main serves a small outbound HTTPS CONNECT gateway. The guest subnet
+// Package guard serves a small outbound HTTPS CONNECT gateway. The guest subnet
 // has no default route. Only its security group may talk to this port. Do not
 // give the gateway a path to credentials or permit CONNECT to private services.
-package main
+package guard
 
 import (
 	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -148,23 +146,21 @@ func (allow policy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	<-done
 }
 
-func main() {
-	addr := flag.String("listen", "", "private IPv4:3128 on the transit subnet")
-	filename := flag.String("allow", "", "service allowlist file")
-	flag.Parse()
-	host, err := netip.ParseAddrPort(*addr)
+// Serve runs the private egress proxy on the guard host.
+func Serve(addr, filename string) error {
+	host, err := netip.ParseAddrPort(addr)
 	if err != nil || !host.Addr().Is4() || !host.Addr().IsPrivate() || host.Port() != 3128 {
-		log.Fatal("private IPv4:3128 required")
+		return errors.New("private IPv4:3128 required")
 	}
-	buf, err := os.ReadFile(*filename)
+	buf, err := os.ReadFile(filename)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	allow, err := parsePolicy(string(buf))
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-	srv := &http.Server{Addr: *addr, Handler: allow, ReadHeaderTimeout: 8 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
-	log.Fatal(srv.ListenAndServe())
+	srv := &http.Server{Addr: addr, Handler: allow, ReadHeaderTimeout: 8 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+	return srv.ListenAndServe()
 }
