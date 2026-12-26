@@ -23,10 +23,11 @@ FILES = ("assets.sha256", "images.lock", "build.sh", "seal.sh", "toolchain.sh",
 GUEST = ("install.sh", "00-miso-guest.conf", "miso-guest.service", "miso-guest-sleep")
 
 
-def payload(path):
-    binary = path.parent / "miso-guest"
-    subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
-                    "-o", str(binary), "./cmd/miso-guest"], cwd=ROOT, check=True,
+def payload(path, binary=None):
+    if binary is None:
+        binary = path.parent / "miso-guest"
+        subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
+                    "-o", str(binary), "./cmd/miso"], cwd=ROOT, check=True,
                    env={**os.environ, "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0"})
     files = {n: ROOT / "image" / n for n in FILES}
     files.update({"guest/" + n: ROOT / "packaging" / "guest" / n for n in GUEST})
@@ -128,6 +129,7 @@ def wait_for_seal(instance, digest, launch, root):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--binary", type=Path, help="use the reviewed Linux executable from miso org build")
     p.add_argument("--instance", help="dedicated running builder instance")
     p.add_argument("--bucket", help="foundation stack artifact bucket")
     p.add_argument("--version", help="unique reviewed image version")
@@ -135,7 +137,7 @@ def main():
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "payload.tar"
-        digest = payload(path)
+        digest = payload(path, args.binary)
         print("payload_sha256=" + digest, flush=True)
         if args.check:
             return

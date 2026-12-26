@@ -2,9 +2,9 @@
 
 **Already have a controller?** Send developers straight to [install and connect](../README.md#install-on-macos). They need company Tailscale access and a controller fingerprint. You handle AWS, the Linux image and the controller once.
 
-As the operator, install the same Go CLI as your developers. Run `miso org init` once to prepare your private workspace. You can do this before signing in to AWS. No Git checkout, Python environment or cloud resources are needed for this step.
+As the operator, install the same Go CLI as your developers. Run `miso org init` to prepare a private workspace, `miso org plan` to preview the AWS network and `miso org build` to package the services. These steps work without a Git checkout, a Python environment or AWS credentials.
 
-**What else will I need?** The [AWS deployment](aws-setup.md) still uses Python for image preparation, validation and CloudFormation operations. The worker runs on Linux. Developers only need the CLI and Tailscale to connect.
+**What else will I need?** The [AWS deployment](aws-setup.md) uses the Go SDK for network creation and stack status. The image pipeline, controller bootstrap, exchange and provisioning worker still use Python. Developers only need the CLI and Tailscale to connect.
 
 | Stage | Where you work | Done when |
 | --- | --- | --- |
@@ -53,7 +53,26 @@ Expect the workspace path and the team network prefix, `10.90.41` in this exampl
 
 Keep the workspace outside Git on encrypted storage. To use another path, add `--dir PATH` to each `miso org` command. For an existing [profile](../profile.example.json), use `miso org init --profile /path/to/profile.json` instead of the four flags. Keep the original workspace for recovery.
 
-**Next, [build and validate the AWS image](aws-setup.md).** Then [deploy the controller and worker](team-operations.md). Read the registration steps below before starting the controller’s timed registration window.
+### Preview the network
+
+```sh
+miso org plan
+```
+
+Check `account`, `zone` and `team_cidr`. This is an offline preview of the shared network only. Save `approval_sha256` for the [foundation step](aws-setup.md#1-create-the-foundation). To change accounts or networks, prepare another workspace. For a different zone, specify the same `--zone` on plan and deploy.
+
+### What runs where?
+
+| Host | Started by systemd | Responsibility |
+| --- | --- | --- |
+| Controller | `miso controller serve` | Tailscale identity, enrollment, SSH relay, wake and monitoring |
+| Workstation | `miso guest serve` | Activity checks and hibernation of this VM |
+| Egress guard | `miso guard serve --listen IP:3128 --allow FILE` | Apply the reviewed outbound policy |
+| Provisioning worker | [Python worker](../tools/team_worker.py) | Check capacity and cost before creating an assignment |
+
+The first three hosts use the same Linux executable. Installers supply different configuration and AWS roles. Running the controller command on a laptop cannot register a host or create infrastructure. To inspect the entry point from any platform, use `miso controller serve --help`.
+
+**Next, [package the services and build the AWS image](aws-setup.md).** Then [deploy the controller and worker](team-operations.md). Read the registration steps below before starting the controller’s timed registration window.
 
 <a name="prepare-the-public-enrollment-file"></a>
 <a name="option-a--public-cli-with-device-management"></a>

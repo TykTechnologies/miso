@@ -15,7 +15,7 @@ import (
 )
 
 func TestOrgUsage(t *testing.T) {
-	for _, bad := range []string{"org", "org init", "org init --profile p --operator other", "org init --profile p --profile r", "org init --account 123456789012 --operator u@example.net", "org fingerprint --address 100.64.0.1", "org enrollment --dir x", "org fingerprint --dir", "org enrollment --address --dir", "org init --profile p --apply y"} {
+	for _, bad := range []string{"org deploy", "org build --approve anything", "org status --zone us-east-2a", "org plan --approve anything", "org deploy --approve a --approve b", "org", "org init", "org init --profile p --operator other", "org init --profile p --profile r", "org init --account 123456789012 --operator u@example.net", "org fingerprint --address 100.64.0.1", "org enrollment --dir x", "org fingerprint --dir", "org enrollment --address --dir", "org init --profile p --apply y"} {
 		if _, err := parse(strings.Fields(bad)); err == nil {
 			t.Errorf("accepted %q", bad)
 		}

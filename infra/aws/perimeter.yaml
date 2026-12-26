@@ -271,6 +271,7 @@ Resources:
           echo '${GuardSHA256}  bundle.tgz' | sha256sum -c -
           tar -xzf bundle.tgz guard services.txt
           chmod 755 guard
+          mv guard miso
           chmod 644 services.txt
           rm -f bundle.tgz
           cat >/etc/systemd/system/miso-guard.service <<'UNIT'
@@ -278,7 +279,7 @@ Resources:
           After=network-online.target
           Wants=network-online.target
           [Service]
-          ExecStart=/opt/miso-guard/guard -listen ${NetworkPrefix}.52:3128 -allow /opt/miso-guard/services.txt
+          ExecStart=/opt/miso-guard/miso guard serve --listen ${NetworkPrefix}.52:3128 --allow /opt/miso-guard/services.txt
           DynamicUser=true
           NoNewPrivileges=true
           ProtectSystem=strict

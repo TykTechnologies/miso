@@ -1,9 +1,10 @@
 // Package org stages a private operator workspace from a versioned Go install.
-// It does not execute any of the staged files or contact the cloud provider.
+// Init does not execute any of the staged files or contact the cloud provider.
 package org
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -188,5 +189,22 @@ func stage(root, source, ref, sum string, p Profile) error {
 	if err = os.WriteFile(filepath.Join(root, "profile.json"), append(profile, '\n'), 0600); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(root, "module.txt"), []byte(ref+" "+sum+"\n"), 0600)
+	return os.WriteFile(filepath.Join(root, "module.txt"), []byte(ref+" "+sum+"\n"+p.stamp()), 0600)
+}
+
+func (p Profile) stamp() string {
+	raw, _ := json.Marshal(p)
+	return fmt.Sprintf("profile-sha256 %x\n", sha256.Sum256(raw))
+}
+
+// CheckWorkspace refuses to mix a new profile with a previously rendered build.
+func CheckWorkspace(root string, p Profile) error {
+	if err := p.validate(); err != nil {
+		return err
+	}
+	info, err := os.ReadFile(filepath.Join(root, "module.txt"))
+	if err != nil || !strings.HasPrefix(string(info), modulePath+"@") || !strings.HasSuffix(string(info), "\n"+p.stamp()) {
+		return errors.New("expected an unchanged org init profile. Initialize a new workspace for different settings")
+	}
+	return nil
 }

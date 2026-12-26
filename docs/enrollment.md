@@ -32,7 +32,7 @@ Existing assignments retain their pinned controller. Discovery never silently re
 
 ## How access works
 
-The [controller](../cmd/miso-controller/main.go) checks its stable tailnet ID and uses [Tailscale WhoIs](https://tailscale.com/docs/features/tsnet/how-to/create-basic-tsnet-app) on the actual incoming connection. [Peer checks](../internal/controller/identity.go) bind the user ID, login, stable node ID and source address. Shared, tagged and expired developer devices are denied. The discovery tag belongs on the controller only. An email address alone cannot establish ownership.
+The [controller](../internal/controller/runtime_linux.go) checks its stable tailnet ID and uses [Tailscale WhoIs](https://tailscale.com/docs/features/tsnet/how-to/create-basic-tsnet-app) on the actual incoming connection. [Peer checks](../internal/controller/identity.go) bind the user ID, login, stable node ID and source address. Shared, tagged and expired developer devices are denied. The discovery tag belongs on the controller only. An email address alone cannot establish ownership.
 
 1. The Mac creates its own device and SSH keys. Each enrollment poll opens a fresh TLS 1.3 connection to port 8443. The TLS transcript proves possession of the device key. Session resumption and keepalive are disabled there. The only request fields are the device certificate and public SSH key.
 2. The controller checks the application grant, reserves one operator-defined slot for that identity and refreshes authorization on each authenticated poll. Concurrent retries return the same reservation. A different device, duplicate key or existing assignment cannot be silently substituted.

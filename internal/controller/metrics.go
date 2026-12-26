@@ -3,20 +3,20 @@ package controller
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/probelabs/miso/internal/deployment"
 )
 
-// The AWS CLI is already part of the controller AMI bootstrap. Keep this
-// path out of the request critical section and use bounded numeric fields.
+// Keep publishing out of the request critical section and use bounded numeric fields.
 type sample struct {
 	MetricName string
 	Value      float64
@@ -111,7 +111,11 @@ func (m *machine) measurements(r result) []sample {
 	return data
 }
 
-func (m *machine) publish(ctx context.Context, r result, scheduled time.Time) {
+type metricSink interface {
+	PutMetricData(context.Context, *cloudwatch.PutMetricDataInput, ...func(*cloudwatch.Options)) (*cloudwatch.PutMetricDataOutput, error)
+}
+
+func (m *machine) publish(ctx context.Context, r result, scheduled time.Time, cw metricSink) {
 	if scheduled.IsZero() {
 		// Startup health checks must neither bill this minute twice nor drain
 		// queued events before the first scheduled publication.
@@ -119,19 +123,22 @@ func (m *machine) publish(ctx context.Context, r result, scheduled time.Time) {
 	}
 	data := m.measurements(r)
 	// CloudWatch runs first. The optional second sink uses the same immutable
-	// batch even when the CLI fails. No network work occurs under the seat gate.
+	// batch even when CloudWatch fails. No network work occurs under the seat gate.
 	defer exportOTLP(ctx, m.Slot, m.Size, r, data, scheduled)
-	if len(data) == 0 {
+	if len(data) == 0 || cw == nil {
 		return
 	}
-	buf, err := json.Marshal(data)
-	if err != nil {
-		return
+	batch := make([]types.MetricDatum, 0, len(data))
+	for _, sample := range data {
+		datum := types.MetricDatum{MetricName: aws.String(sample.MetricName), Value: aws.Float64(sample.Value)}
+		for _, d := range sample.Dimensions {
+			datum.Dimensions = append(datum.Dimensions, types.Dimension{Name: aws.String(d.Name), Value: aws.String(d.Value)})
+		}
+		batch = append(batch, datum)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/aws", "cloudwatch", "put-metric-data", "--region", deployment.Region, "--namespace", deployment.TagPrefix+"/Workstations", "--metric-data", string(buf), "--no-cli-pager")
-	if err := cmd.Run(); err != nil {
+	if _, err := cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(deployment.TagPrefix + "/Workstations"), MetricData: batch}); err != nil {
 		slog.Warn("metrics unavailable", "slot", m.Slot, "points", strconv.Itoa(len(data)))
 	}
 }

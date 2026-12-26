@@ -21,7 +21,7 @@ func TestHelpDiscovery(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &catalog); err != nil || catalog.Schema != 1 {
 		t.Fatal(err, out.String())
 	}
-	want := strings.Split("status|login|org init|org fingerprint|org enrollment|machine discover|machine create|machine resize|machine hibernate|open|ssh|share|hibernate|hold|config edit|config sync|config validate|config show|config set|ssh-proxy", "|")
+	want := strings.Split("status|login|controller serve|guest serve|guest run|guard serve|org init|org build|org plan|org deploy|org status|org fingerprint|org enrollment|machine discover|machine create|machine resize|machine hibernate|open|ssh|share|hibernate|hold|config edit|config sync|config validate|config show|config set|ssh-proxy", "|")
 	for _, c := range catalog.Commands {
 		index := slices.Index(want, c.Path)
 		if index < 0 || !strings.HasPrefix(c.Syntax, c.Path) || c.Requires == "" || c.Output == "" || c.Summary == "" || len(c.Examples) == 0 || len(c.Effects) == 0 {
@@ -58,7 +58,7 @@ func TestHelpDiscovery(t *testing.T) {
 	if len(want) > 0 {
 		t.Fatal(want)
 	}
-	for _, path := range []string{"", "config", "machine", "org"} {
+	for _, path := range []string{"", "config", "machine", "org", "guest"} {
 		out.Reset()
 		if err := printHelp(&out, path, false); err != nil || !strings.Contains(out.String(), "--help") {
 			t.Fatal(path, out.String(), err)
@@ -77,7 +77,7 @@ func TestHelpDiscovery(t *testing.T) {
 }
 
 func TestHelpNeverInterceptsRemoteArgv(t *testing.T) {
-	for _, args := range []string{"ssh -- git --help", "ssh -- help", "ssh -- myapp -h", "ssh -- tool --help --json", "ssh -- tool --json", "machine resize --size memory", "open --wait", "config validate"} {
+	for _, args := range []string{"guest run -- git --help", "guest run -- program --json", "ssh -- git --help", "ssh -- help", "ssh -- myapp -h", "ssh -- tool --help --json", "ssh -- tool --json", "machine resize --size memory", "open --wait", "config validate"} {
 		if _, _, ok := helpTopic(strings.Fields(args)); ok {
 			t.Fatal(args)
 		}

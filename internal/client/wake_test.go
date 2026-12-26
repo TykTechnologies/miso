@@ -138,7 +138,9 @@ func TestSSHLocalPreferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(key, value string) error { return Launch(t.Context(), []string{"config", "set", key, value}, "") }
+	run := func(key, value string) error {
+		return Launch(t.Context(), []string{"config", "set", key, value}, "", nil)
+	}
 	if err := run("ssh.auto_wake", "never"); err != nil {
 		t.Fatal(err)
 	}

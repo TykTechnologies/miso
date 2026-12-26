@@ -63,6 +63,7 @@ for f in config_json server_cert_pem server_key_pem client_cert_pem client_key_p
   chown root:misocontrol "/etc/miso-controller/$f"
   chmod 0640 "/etc/miso-controller/$f"
 done
+ln /opt/miso-controller/miso-controller /opt/miso-controller/miso
 cat >/etc/systemd/system/miso-controller.service <<'UNIT'
 [Unit]
 After=network-online.target
@@ -73,7 +74,7 @@ Group=misocontrol
 StateDirectory=miso-controller
 StateDirectoryMode=0700
 Environment=TS_NO_LOGS_NO_SUPPORT=true AWS_REGION=us-east-2 AWS_EC2_METADATA_V1_DISABLED=true
-ExecStart=/opt/miso-controller/miso-controller
+ExecStart=/opt/miso-controller/miso controller serve
 Restart=on-failure
 RestartSec=8
 UMask=0077

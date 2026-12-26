@@ -71,7 +71,7 @@ func TestRestartWhileAsleep(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m.publish(t.Context(), r, time.Time{}) // startup check must leave events for the first tick
+			m.publish(t.Context(), r, time.Time{}, nil) // startup check must leave events for the first tick
 			got := map[string]float64{}
 			for _, p := range m.measurements(r) {
 				got[p.MetricName] += p.Value

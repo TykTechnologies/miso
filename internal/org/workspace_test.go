@@ -70,6 +70,14 @@ func TestStageVerifiedModule(t *testing.T) {
 	if !strings.Contains(content(filepath.Join(out, "module.txt")), sum) {
 		t.Fatal("missing module record")
 	}
+	if err := CheckWorkspace(out, sample); err != nil {
+		t.Fatal(err)
+	}
+	changed := sample
+	changed.Account = "555555555555"
+	if CheckWorkspace(out, changed) == nil {
+		t.Fatal("accepted edited profile")
+	}
 	if stage(out, src, ref, sum, sample) == nil {
 		t.Fatal("replaced existing build")
 	}

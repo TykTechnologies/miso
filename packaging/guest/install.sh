@@ -3,6 +3,9 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")"
 test "$(id -u)" = 0
 test -x /usr/local/bin/miso-guest
+if ! [[ /usr/local/bin/miso -ef /usr/local/bin/miso-guest ]]; then
+    ln -T /usr/local/bin/miso-guest /usr/local/bin/miso
+fi
 test -f /etc/pam.d/sshd
 test -f /usr/lib64/security/pam_exec.so || test -f /usr/lib/security/pam_exec.so
 install -d -m 0755 /etc/miso-guest /etc/ssh/sshd_config.d /usr/lib/systemd/system-sleep

@@ -39,7 +39,7 @@ func TestLocalPreferences(t *testing.T) {
 	if err != nil || p.Hibernation != nil {
 		t.Fatal(p, err)
 	}
-	run := func(args string) error { return Launch(t.Context(), strings.Fields("config "+args), "") }
+	run := func(args string) error { return Launch(t.Context(), strings.Fields("config "+args), "", nil) }
 	if err = run("sync"); err == nil || !strings.Contains(err.Error(), "no hibernation") {
 		t.Fatalf("expected local refusal, got %v", err)
 	}

@@ -1,6 +1,6 @@
 // All application listeners live in the userspace corporate tailnet.
 // Both CLI traffic and end-to-end OpenSSH traverse the same authenticated API.
-package main
+package controller
 
 import (
 	"context"
@@ -17,10 +17,10 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/probelabs/miso/internal/controller"
-	"github.com/probelabs/miso/internal/deployment"
-	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	"github.com/probelabs/miso/internal/deployment"
+	"github.com/probelabs/miso/internal/hostaws"
 	"golang.org/x/net/netutil"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
@@ -36,17 +36,13 @@ func operator(format string, args ...any) {
 		_ = os.WriteFile(dir+"/login-url", []byte(url+"\n"), 0600)
 	}
 }
-func main() {
+
+// Serve starts the installed controller with its own identity and instance role.
+func Serve(parent context.Context) error {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
-	if err := run(); err != nil {
-		slog.Error("controller stopped", "stage", err.Error())
-		os.Exit(1)
-	}
-}
-func run() error {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	var c controller.Config
+	var c Config
 	data, err := os.ReadFile(etc + "/config_json")
 	if err != nil || json.Unmarshal(data, &c) != nil || c.Tailnet == "" {
 		return errors.New("configuration")
@@ -67,20 +63,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	awsCfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(deployment.Region))
-	if err != nil {
-		return errors.New("AWS configuration")
-	}
+	awsCfg := hostaws.Config(nil)
 	ts := &tsnet.Server{Dir: dir + "/ts", Tailnet: tailcfg.StableTailnetID(c.Tailnet), Hostname: hostname, UserLogf: operator}
 	defer ts.Close()
 	lc, err := ts.LocalClient()
 	if err != nil {
 		return errors.New("local tailnet client")
 	}
-	srv, err := controller.New(c, controller.EC2{Client: ec2.NewFromConfig(awsCfg)}, lc.WhoIs, cert, ca, dir)
+	srv, err := New(c, EC2{Client: ec2.NewFromConfig(awsCfg)}, lc.WhoIs, cert, ca, dir)
 	if err != nil {
 		return err
 	}
+	srv.metrics = cloudwatch.NewFromConfig(awsCfg)
 	// Keep sampling and honoring a healthy idle guest's sleep policy during
 	// tailnet enrollment or reauthentication. No listener, admission or
 	// wake is possible until the corporate tailnet is verified.

@@ -94,6 +94,7 @@ type machine struct {
 	admitted              atomic.Int32
 }
 type Service struct {
+	metrics             metricSink
 	fleetMu             sync.RWMutex
 	startMonitor        func(*machine)
 	relayCert           tls.Certificate
@@ -304,7 +305,7 @@ func (s *Service) monitor(ctx context.Context, m *machine) {
 		c, cancel := context.WithTimeout(ctx, 15*time.Second)
 		r, err := s.act(c, m, "check", request{})
 		cancel()
-		m.publish(ctx, r, scheduled)
+		m.publish(ctx, r, scheduled, s.metrics)
 		st := r.Guest
 		slog.Info("sample", "slot", m.Slot, "size", m.Size, "power", r.Power, "healthy", err == nil,
 			"state", st.State, "awake", st.Reason, "auto", st.Auto, "cpu", st.CPU, "memory", st.Memory, "disk", st.Disk, "resume", st.Resume)

@@ -8,6 +8,8 @@ Run [deploy_team.py](../tools/deploy_team.py) from `$BUILD` for a **new deployme
 
 ## Prepare the inventory
 
+The controller installer runs `miso controller serve` under `miso-controller.service` with persistent identity state. The exchange service and the worker remain separate. Keep the worker’s provisioning permissions off the controller. Use `miso org status` for CloudFormation states and the checks below for service readiness.
+
 Start with the operator shell and `$STATE/controller.tgz` from [AWS setup](aws-setup.md). Check the foundation, perimeter and team network stack IDs. Confirm the subnet, guard, DNS rules, egress and available addresses. The controller uses host .37 and its worker .38 on the team network. Slots `miso02` through `miso21` use .134 through .153. Keep the exchange bucket private and restrict all template and artifact writers. The uploader checks the complete readback, but another authorized writer could replace an object later.
 
 For a fresh deployment, leave both retained instance pins in `tools/selfservice.py` unset. If a managed single-seat guest already occupies capacity, use its independently verified inventory and account for its full cost. The worker checks the instance ID, private address, tags, size and disks of each retained seat and rejects unexpected capacity. An operator must review changes to these pins, the slot layout and the planning limit before deployment. Client requests cannot change them.

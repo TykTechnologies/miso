@@ -19,7 +19,7 @@ func parseOrg(args []string) (operation, error) {
 		return operation{}, usageError(args)
 	}
 	switch args[1] {
-	case "init", "fingerprint", "enrollment":
+	case "init", "fingerprint", "enrollment", "build", "plan", "deploy", "status":
 	default:
 		return operation{}, usageError(args)
 	}
@@ -31,6 +31,14 @@ func parseOrg(args []string) (operation, error) {
 		}
 		switch key {
 		case "--dir":
+		case "--zone":
+			if args[1] != "plan" && args[1] != "deploy" {
+				return operation{}, usageError(args)
+			}
+		case "--approve":
+			if args[1] != "deploy" {
+				return operation{}, usageError(args)
+			}
 		case "--address":
 			if args[1] != "enrollment" {
 				return operation{}, usageError(args)
@@ -53,7 +61,7 @@ func parseOrg(args []string) (operation, error) {
 			return operation{}, usageError(args)
 		}
 	}
-	if args[1] == "enrollment" && !seen["--address"] {
+	if args[1] == "enrollment" && !seen["--address"] || args[1] == "deploy" && !seen["--approve"] {
 		return operation{}, usageError(args)
 	}
 	return operation{action: "org", mode: args[1], args: args[2:]}, nil
@@ -79,12 +87,9 @@ func runOrg(ctx context.Context, op operation, w io.Writer) error {
 	if op.mode == "init" {
 		var p org.Profile
 		if path := flags["--profile"]; path != "" {
-			raw, err := os.ReadFile(path)
+			p, err = readProfile(path)
 			if err != nil {
 				return err
-			}
-			if err := decodeFields(raw, map[string]any{"account": &p.Account, "domain": &p.Domain, "pilot_login": &p.Operator, "primary": &p.Primary, "team": &p.Team}); err != nil {
-				return errors.New("expected an organization profile with account, domain, pilot_login, primary and team")
 			}
 		} else {
 			_, domain, _ := strings.Cut(flags["--operator"], "@")
@@ -95,6 +100,27 @@ func runOrg(ctx context.Context, op operation, w io.Writer) error {
 		}
 		_, err := fmt.Fprintf(w, "Prepared %s for %s (%s). No AWS resources created.\nTeam NetworkPrefix: %s\nReview profile.json and module.txt, then follow build/docs/aws-setup.md.\n", root, p.Domain, p.Account, strings.TrimSuffix(p.Team, ".0/24"))
 		return err
+	}
+	if op.mode == "build" || op.mode == "plan" || op.mode == "deploy" || op.mode == "status" {
+		p, err := readProfile(filepath.Join(root, "profile.json"))
+		if err != nil {
+			return err
+		}
+		if err := org.CheckWorkspace(root, p); err != nil {
+			return err
+		}
+		var result any
+		if op.mode == "build" {
+			result, err = org.Build(ctx, root)
+		} else {
+			result, err = org.Foundation(ctx, p, op.mode, flags["--zone"], flags["--approve"])
+		}
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(result)
 	}
 	raw, err := os.ReadFile(filepath.Join(root, "state", "config", "controller-pins.json"))
 	if err != nil {
@@ -116,4 +142,16 @@ func runOrg(ctx context.Context, op operation, w io.Writer) error {
 		return err
 	}
 	return json.NewEncoder(w).Encode(map[string]string{"address": addr.String(), "server_ca_pem": front})
+}
+
+func readProfile(path string) (org.Profile, error) {
+	var p org.Profile
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return p, err
+	}
+	if err := decodeFields(raw, map[string]any{"account": &p.Account, "domain": &p.Domain, "pilot_login": &p.Operator, "primary": &p.Primary, "team": &p.Team}); err != nil {
+		return p, errors.New("expected an organization profile with account, domain, pilot_login, primary and team")
+	}
+	return p, nil
 }
