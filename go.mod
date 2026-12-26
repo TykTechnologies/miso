@@ -9,6 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17
 	github.com/aws/aws-sdk-go-v2/service/cloudformation v1.90.1
 	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.3
+	github.com/aws/aws-sdk-go-v2/service/costexplorer v1.78.3
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.357.0
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3
 	github.com/aws/smithy-go v1.32.0

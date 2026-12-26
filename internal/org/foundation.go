@@ -90,13 +90,20 @@ func Foundation(ctx context.Context, p Profile, action, zone, approval string) (
 	return execute(ctx, identity, stacks, f, action, sum)
 }
 
-func execute(ctx context.Context, identity *sts.Client, stacks *cf.Client, f foundationPlan, action, sum string) (any, error) {
+func checkOperatorAccount(ctx context.Context, identity *sts.Client, account string) error {
 	caller, err := identity.GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	if err != nil {
-		return nil, fmt.Errorf("check AWS operator identity: %w", err)
+		return fmt.Errorf("check AWS operator identity: %w", err)
 	}
-	if aws.ToString(caller.Account) != f.Account {
-		return nil, errors.New("AWS account differs from the operator profile")
+	if aws.ToString(caller.Account) != account {
+		return errors.New("AWS account differs from the operator profile")
+	}
+	return nil
+}
+
+func execute(ctx context.Context, identity *sts.Client, stacks *cf.Client, f foundationPlan, action, sum string) (any, error) {
+	if err := checkOperatorAccount(ctx, identity, f.Account); err != nil {
+		return nil, err
 	}
 	if action == "status" {
 		result := map[string]string{}

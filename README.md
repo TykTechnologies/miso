@@ -7,7 +7,7 @@ Your terminals, editor and agents all use the same VM. The standard image includ
 | I want to… | Start here |
 | --- | --- |
 | Join a team that already runs Miso | [Install and connect](#install-on-macos) |
-| Host Miso in my own AWS account | [Set up an organization](docs/organization.md) · [Estimate costs](docs/costs.md) |
+| Host Miso in my own AWS account | [Set up an organization](docs/organization.md) · [Check AWS spend and plan costs](docs/costs.md) |
 | Try the code without an AWS deployment | [Run the local checks](CONTRIBUTING.md#run-locally) |
 
 ## Install on macOS

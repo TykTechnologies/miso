@@ -323,14 +323,9 @@ def apply(args, body):
     if boto3.client("sts", config=cfg).get_caller_identity()["Account"] != ACCOUNT:
         raise ValueError("wrong account")
     ec2 = boto3.client("ec2", config=cfg)
-    nodes = verify_ids(ec2, args)
+    verify_ids(ec2, args)
     cw = boto3.client("cloudwatch", config=cfg)
     now = datetime.now(UTC)
-    if args.reconcile:
-        from spend import report
-
-        print(json.dumps(report(cw, ec2, args, nodes, now), indent=2))
-        return
     verify_monthly(cw, body, now)
     if not args.publish:
         return
@@ -366,13 +361,6 @@ def main():
     action.add_argument(
         "--verify", action="store_true", help="Read-only check of instance IDs and metric math"
     )
-    action.add_argument(
-        "--reconcile",
-        type=int,
-        choices=range(1, 8),
-        metavar="DAYS",
-        help="Read-only check of 1 to 7 days of usage and shared infrastructure costs",
-    )
     args = p.parse_args()
     ids = [args.controller, args.guard] + [s.instance for s in args.seat]
     if (
@@ -383,7 +371,7 @@ def main():
     ):
         p.error(f"expected 1 to {MAX_SEATS} distinct slots and valid unique EC2 instance IDs")
     body = render(args.seat, args.controller, args.guard)
-    if args.publish or args.verify or args.reconcile:
+    if args.publish or args.verify:
         apply(args, body)
     else:
         print(dashboard_json(body))

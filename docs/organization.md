@@ -111,6 +111,10 @@ miso org fingerprint
 
 On a test Mac connected to your tailnet, install the CLI and run `miso machine discover`. This prints JSON without saving trust or requesting a VM. Verify `tailnet_id`, `node_id` and `address` against your inventory and `sha256` against the 64-character digest above. There should be exactly one visible tagged controller. With no tagged candidate, interactive discovery can also use an untagged node named exactly `miso-team` and requires the full operator fingerprint.
 
+## Check AWS charges
+
+Run [`miso org spend`](costs.md#check-actual-spend) in your operator environment for the current UTC month. Use `miso org spend --help` for usage estimates and per-seat attribution. Keep billing permissions on the operator account.
+
 ## First developer session
 
 Give the test user the approved tailnet, controller identity and fingerprint over a trusted internal channel along with the [quickstart](../README.md#install-on-macos). Keep deployment files private. **The first enrollment can create a billable VM.**
