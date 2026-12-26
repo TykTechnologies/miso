@@ -14,6 +14,8 @@ import (
 	templates "github.com/probelabs/miso/infra/aws"
 )
 
+const foundation = "miso-workstations-foundation-miso"
+
 func TestOfflineReview(t *testing.T) {
 	t.Setenv("AWS_PROFILE", "no-such-profile")
 	if _, err := Foundation(t.Context(), sample, "plan", "", ""); err != nil {

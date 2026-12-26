@@ -15,7 +15,7 @@ import (
 
 // Build runs tests in the reviewed workspace and produces one site-specific
 // executable. Archive names remain compatible with the CloudFormation bootstrap.
-func Build(ctx context.Context, root string) (map[string]string, error) {
+func Build(ctx context.Context, root string, p Profile) (map[string]string, error) {
 	build := filepath.Join(root, "build")
 	state := filepath.Join(root, "state")
 	if _, err := os.Lstat(state); !errors.Is(err, os.ErrNotExist) {
@@ -52,7 +52,7 @@ func Build(ctx context.Context, root string) (map[string]string, error) {
 		name, entry, folder string
 		files               []string
 	}{
-		{"controller.tgz", "miso-controller", "packaging/controller", []string{"install.sh", "hibernation.yaml", "pilot-exchange.py", "pilot-exchange.service", "team-exchange.py", "team-exchange.service"}},
+		{"controller.tgz", p.prefix() + "-controller", "packaging/controller", []string{"install.sh", "hibernation.yaml", "pilot-exchange.py", "pilot-exchange.service", "team-exchange.py", "team-exchange.service"}},
 		{"guard.tar.gz", "guard", "infra/aws/guard", []string{"services.txt"}},
 	} {
 		name := filepath.Join(tmp, bundle.name)

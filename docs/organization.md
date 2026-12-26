@@ -53,6 +53,22 @@ Expect the workspace path and the team network prefix, `10.90.41` in this exampl
 
 Keep the workspace outside Git on encrypted storage. To use another path, add `--dir PATH` to each `miso org` command. For an existing [profile](../profile.example.json), use `miso org init --profile /path/to/profile.json` instead of the four flags. Keep the original workspace for recovery.
 
+### Existing fleets
+
+For a new installation, use the five fields in the example profile. Operators reproducing an existing deployment can supply additional fields with `--profile`.
+
+| Optional field | Purpose |
+| --- | --- |
+| `namespace` | Existing service and AWS resource prefix, 2–12 lowercase letters. Defaults to `miso`. Keeps team slot IDs, the shared hostname and the developer CLI unchanged. |
+| `account_label` | AWS account display name in the workstation template description. |
+| `primary_host`, `pilot_host` | DNS names for the two single-seat controllers. |
+| `original_instance`, `isolated_instance` | Retained EC2 instance IDs to include in the worker’s capacity and cost checks. |
+| `bronto_eu` | Set to `true` only for a reviewed Bronto EU deployment. The ingestion key stays in AWS. |
+
+Keep this profile private. Run `miso org build` to prepare packages and `miso org status` for read-only CloudFormation checks. Profiles with a non-default namespace or retained machines cannot run the new-foundation plan or deploy commands. These settings do not migrate a fleet, change an assignment or grant access.
+
+For upgrades, compare the rendered guest templates with the last approved build. From the configured `build/` directory, run `python3 tools/team_templates.py --check REVIEWED_SHA256`. This checks both enrollment states of every slot offline. Investigate any difference before changing the expected digest.
+
 ### Preview the network
 
 ```sh
