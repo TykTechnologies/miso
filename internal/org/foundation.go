@@ -20,7 +20,7 @@ import (
 	"github.com/probelabs/miso/internal/deployment"
 )
 
-const foundation = "miso-workstations-foundation-miso"
+const foundationSuffix = "foundation-miso"
 
 type foundationPlan struct {
 	Account  string `json:"account"`
@@ -43,7 +43,7 @@ func plan(p Profile, zone string) (foundationPlan, string, error) {
 		return foundationPlan{}, "", errors.New("expected us-east-2a, us-east-2b or us-east-2c")
 	}
 	f := foundationPlan{
-		Account: p.Account, Region: deployment.Region, Stack: foundation, Zone: zone, Team: p.Team,
+		Account: p.Account, Region: deployment.Region, Stack: p.prefix() + "-workstations-" + foundationSuffix, Zone: zone, Team: p.Team,
 		Template: fmt.Sprintf("%x", sha256.Sum256([]byte(templates.Foundation))),
 		Action:   "Create the shared VPC, subnets, NAT gateway, public IPv4, routes, S3 endpoint and artifact bucket. AWS charges apply. No controller or workstations.",
 	}
@@ -59,11 +59,17 @@ func Foundation(ctx context.Context, p Profile, action, zone, approval string) (
 	}
 	switch action {
 	case "plan":
+		if p.existingFleet() {
+			return nil, errors.New("existing fleet profiles cannot plan a new foundation. Use miso org status")
+		}
 		return struct {
 			foundationPlan
 			Approval string `json:"approval_sha256"`
 		}{f, sum}, nil
 	case "deploy":
+		if p.existingFleet() {
+			return nil, errors.New("existing fleet profiles cannot create a new foundation")
+		}
 		if approval != sum {
 			return nil, errors.New("approval does not match this foundation plan. Review miso org plan again")
 		}
@@ -94,7 +100,9 @@ func execute(ctx context.Context, identity *sts.Client, stacks *cf.Client, f fou
 	}
 	if action == "status" {
 		result := map[string]string{}
-		for _, name := range []string{foundation, "miso-workstations-builder", "miso-workstations-trial", "miso-workstations-perimeter-miso", "miso-workstations-team-network", "miso-workstations-team-roles", "miso-workstations-controller-team", "miso-workstations-team-worker"} {
+		prefix := strings.TrimSuffix(f.Stack, foundationSuffix)
+		for _, suffix := range []string{foundationSuffix, "builder", "trial", "perimeter-miso", "team-network", "team-roles", "controller-team", "team-worker"} {
+			name := prefix + suffix
 			out, err := stacks.DescribeStacks(ctx, &cf.DescribeStacksInput{StackName: aws.String(name)})
 			if err != nil {
 				var e smithy.APIError
@@ -114,7 +122,7 @@ func execute(ctx context.Context, identity *sts.Client, stacks *cf.Client, f fou
 				if (key == "Install" || key == "Bootstrap" || key == "OperatorDiagnostics") && val == "open" {
 					result[name] += " (" + key + " open)"
 				}
-				if name == foundation && key == "NetworkPrefix" && val+".0/24" != f.Team {
+				if name == f.Stack && key == "NetworkPrefix" && val+".0/24" != f.Team {
 					result[name] += " (network differs from profile)"
 				}
 			}

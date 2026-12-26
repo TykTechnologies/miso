@@ -1,6 +1,6 @@
 # Distribute a controller pin to managed Macs
 
-Use this only if your organization wants to supply the controller identity in advance. [Interactive discovery](organization.md#choose-how-developers-install-miso) needs no extra repository. Managed fleets can distribute a **file** with device management, a **Go command** from a private module, or a **prebuilt binary**. Choose one.
+For ordinary developer installs use [interactive discovery](organization.md#choose-how-developers-install-miso). For unattended setup, distribute the public CLI and a **configuration file** through device management. Both options work without a private installer. The optional custom builds below are for teams that need a bundled pin.
 
 Use the [operator workspace](organization.md#prepare-the-operator-workspace) with a registered controller and existing `state/config/controller-pins.json`. Existing assignments retain their pins when you update the installer.
 

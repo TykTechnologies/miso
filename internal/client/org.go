@@ -111,7 +111,7 @@ func runOrg(ctx context.Context, op operation, w io.Writer) error {
 		}
 		var result any
 		if op.mode == "build" {
-			result, err = org.Build(ctx, root)
+			result, err = org.Build(ctx, root, p)
 		} else {
 			result, err = org.Foundation(ctx, p, op.mode, flags["--zone"], flags["--approve"])
 		}
@@ -150,7 +150,11 @@ func readProfile(path string) (org.Profile, error) {
 	if err != nil {
 		return p, err
 	}
-	if err := decodeFields(raw, map[string]any{"account": &p.Account, "domain": &p.Domain, "pilot_login": &p.Operator, "primary": &p.Primary, "team": &p.Team}); err != nil {
+	if err := decodeFields(raw, map[string]any{
+		"account": &p.Account, "domain": &p.Domain, "pilot_login": &p.Operator, "primary": &p.Primary, "team": &p.Team,
+		"account_label": &p.AccountLabel, "namespace": &p.Namespace, "primary_host": &p.PrimaryHost, "pilot_host": &p.PilotHost,
+		"original_instance": &p.OriginalInstance, "isolated_instance": &p.IsolatedInstance, "bronto_eu": &p.BrontoEU,
+	}); err != nil {
 		return p, errors.New("expected an organization profile with account, domain, pilot_login, primary and team")
 	}
 	return p, nil
