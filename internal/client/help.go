@@ -29,6 +29,8 @@ const readyVM = "Running workstation on company Tailscale. Use miso open --wait 
 const stateOutput = "JSON with power, guest, size and optional policy and resize fields."
 const localPrefs = "Local preferences at ~/.config/miso/" + preferencesFileName + ". No controller connection required."
 
+const orgDirectory = "Operator workspace, default ~/miso-operator."
+
 var commands = []commandHelp{
 	{
 		Path:     "status",
@@ -211,6 +213,106 @@ var commands = []commandHelp{
 		Notes:    "On an enrolled Mac, login prepares the optional ssh miso profile. If the host name is free, put Include ~/.miso/ssh-config first in ~/.ssh/config. For self-service use miso machine create. Never send private keys to a person or agent.",
 	},
 	{
+		Path:     "org init",
+		Syntax:   "org init (--account ID --operator EMAIL --primary CIDR --team CIDR | --profile FILE) [--dir DIR]",
+		Summary:  "Prepare a private AWS deployment workspace from this installed version.",
+		Requires: "Versioned public Go install, Go on PATH and a new directory. No AWS credentials required.",
+		Effects:  []string{"local-write", "may-download-module"},
+		Output:   "Workspace location, team network prefix and next steps.",
+		Flags: map[string]string{
+			"--dir":      orgDirectory,
+			"--account":  "Twelve-digit AWS account ID.",
+			"--operator": "Lowercase operator email. Its domain determines the organization.",
+			"--primary":  "Reserved single-seat /24 in 10.0.0.0/8.",
+			"--team":     "Separate shared /24 in 10.0.0.0/8.",
+			"--profile":  "Use a reviewed profile JSON instead of the four site flags.",
+		},
+		Examples: []string{"org init --account 123456789012 --operator ops@example.org --primary 10.90.40.0/24 --team 10.90.41.0/24", "org init --profile profile.json --dir private-build"},
+		Notes:    "Checks the installed module checksum before rendering. Creates no AWS resources. Never place the workspace inside a repository.",
+	},
+	{
+		Path: "org build", Syntax: "org build [--dir DIR]",
+		Summary:  "Test the reviewed workspace and package one Linux executable for all three hosts.",
+		Requires: "Trusted org init workspace without state, Bash, Go and a C compiler for race tests.",
+		Output:   "SHA-256 digests for the Linux executable, controller and guard archives under state/.",
+		Effects:  []string{"executes-workspace-tests", "local-write", "may-download-module"},
+		Flags:    map[string]string{"--dir": orgDirectory},
+		Examples: []string{"org build"},
+	},
+	{
+		Path: "org plan", Syntax: "org plan [--zone ZONE] [--dir DIR]",
+		Summary:  "Preview the shared AWS network foundation offline.",
+		Requires: "An operator workspace. No AWS credentials required.",
+		Output:   "JSON with the team CIDR, billable resources, template hash and approval digest.",
+		Effects:  []string{"read"},
+		Flags:    map[string]string{"--dir": orgDirectory, "--zone": "Availability zone. Default us-east-2a."},
+		Examples: []string{"org plan"},
+	},
+	{
+		Path: "org deploy", Syntax: "org deploy --approve SHA256 [--zone ZONE] [--dir DIR]",
+		Summary:  "Create only the reviewed AWS network foundation. AWS charges apply.",
+		Requires: "An operator workspace, AWS credentials and matching plan digest.",
+		Output:   "CloudFormation stack ID and polling instructions. Creation is asynchronous.",
+		Effects:  []string{"creates-billable-aws-resources"},
+		Flags:    map[string]string{"--dir": orgDirectory, "--zone": "Use the same zone as the plan.", "--approve": "Reviewed approval_sha256 from miso org plan."},
+		Examples: []string{"org deploy --approve SHA256"},
+		Notes:    "Create only. Existing stacks cannot be updated or replaced. Image, controller and worker deployment remain separate.",
+	},
+	{
+		Path: "org status", Syntax: "org status [--dir DIR]",
+		Summary:  "Read the eight named Miso CloudFormation stack states.",
+		Requires: "An operator workspace and AWS credentials with DescribeStacks access.",
+		Output:   "JSON map of stack names to states. This does not check application health.",
+		Effects:  []string{"aws-read"},
+		Flags:    map[string]string{"--dir": orgDirectory},
+		Examples: []string{"org status"},
+	},
+	{
+		Path: "org fingerprint", Syntax: "org fingerprint [--dir DIR]",
+		Summary:  "Print the public controller fingerprint for developers to verify.",
+		Requires: "Operator workspace with state/config/controller-pins.json.",
+		Effects:  []string{"read"}, Output: "SHA-256 of the front certificate in lowercase hex.",
+		Flags:    map[string]string{"--dir": orgDirectory},
+		Examples: []string{"org fingerprint"},
+	},
+	{
+		Path: "org enrollment", Syntax: "org enrollment --address IP [--dir DIR]",
+		Summary:  "Print the public enrollment document for managed installations.",
+		Requires: "Operator workspace with public pins and an independently verified Tailscale IPv4 address.",
+		Effects:  []string{"read"}, Output: "JSON with address and server_ca_pem. Does not enroll a device.",
+		Flags:    map[string]string{"--dir": orgDirectory, "--address": "Controller Tailscale IPv4 address without a port."},
+		Examples: []string{"org enrollment --address 100.64.0.1"},
+	},
+	{
+		Path: "controller serve", Syntax: "controller serve",
+		Summary:  "Run the private Tailscale controller on its Linux host.",
+		Requires: "Installed controller configuration, persistent state and the controller AWS role.",
+		Effects:  []string{"service", "tailnet-listener", "may-start-billing"}, Output: "Service logs. Normally started by systemd.",
+		Examples: []string{"controller serve"},
+	},
+	{
+		Path: "guest serve", Syntax: "guest serve",
+		Summary:  "Run the workstation activity and hibernation service on Linux.",
+		Requires: "An enrolled Linux workstation with its own EC2 instance profile.",
+		Effects:  []string{"service", "may-hibernate"}, Output: "Service logs. Normally started by systemd.",
+		Examples: []string{"guest serve"},
+	},
+	{
+		Path: "guest run", Syntax: "guest run -- PROGRAM [ARG ...]",
+		Summary:  "Start a supervised job inside a workstation, surviving SSH disconnects.",
+		Requires: "Run inside a provisioned Linux workstation as dev.",
+		Effects:  []string{"execute", "local-write"}, Output: "Job identifier and log path.",
+		Examples: []string{"guest run -- go test ./..."},
+	},
+	{
+		Path: "guard serve", Syntax: "guard serve --listen IP:3128 --allow FILE",
+		Summary:  "Run the HTTPS egress guard on its private Linux host.",
+		Requires: "Private IPv4 address and reviewed destination allowlist.",
+		Effects:  []string{"service", "network-listener"}, Output: "Service logs. Normally started by systemd.",
+		Flags:    map[string]string{"--listen": "Private guard IPv4 address on port 3128.", "--allow": "Destination policy file."},
+		Examples: []string{"guard serve --listen 10.90.41.52:3128 --allow /opt/miso-guard/services.txt"},
+	},
+	{
 		Path:     "ssh-proxy",
 		Syntax:   "ssh-proxy ALIAS",
 		Summary:  "Internal transport for the generated OpenSSH profile.",
@@ -227,7 +329,7 @@ func helpTopic(args []string) (path string, machine, ok bool) {
 		return "", false, true
 	}
 	// Never interpret a remote command's help, arguments or flags locally.
-	if args[0] == "ssh" && len(args) > 1 && args[1] == "--" {
+	if args[0] == "ssh" && len(args) > 1 && args[1] == "--" || len(args) > 2 && args[0] == "guest" && args[1] == "run" && args[2] == "--" {
 		return "", false, false
 	}
 	if args[len(args)-1] == "--json" {
@@ -246,7 +348,7 @@ func helpTopic(args []string) (path string, machine, ok bool) {
 		}
 	case args[len(args)-1] == "--help" || args[len(args)-1] == "-h":
 		args = args[:len(args)-1]
-	case !machine && len(args) == 1 && (args[0] == "config" || args[0] == "machine"):
+	case !machine && len(args) == 1 && (args[0] == "config" || args[0] == "machine" || args[0] == "org" || args[0] == "controller" || args[0] == "guest" || args[0] == "guard"):
 	default:
 		return "", false, false
 	}

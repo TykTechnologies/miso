@@ -2,7 +2,7 @@
 
 [First connection](../README.md#install-on-macos) · [SSH wake](#ssh-and-automatic-wake) · [Editors](#editor-setup) · [Port sharing](#share-a-vm-port-with-teammates) · [Agents](#discover-commands) · [Troubleshooting](enrollment.md#developer-experience)
 
-These examples use the [client revision in the quickstart](../README.md#install-on-macos). Run `miso` on your Mac. Run `miso-guest` and your project commands inside the Linux shell.
+These examples use the [public CLI](../README.md#install-on-macos). Run connection commands on your Mac. Run `miso guest run` and your project commands inside the Linux shell.
 
 ## Daily work
 
@@ -11,10 +11,10 @@ On your Mac, run `miso status` to check power without waking the VM. Use `miso s
 In a Go project on the VM, start a test that can survive a dropped SSH connection.
 
 ```sh
-miso-guest run -- go test ./...
+miso guest run -- go test ./...
 ```
 
-Keep the returned job ID and log path. Reconnect with `miso ssh` and inspect the log before restarting anything. For interactive work use `tmux new -As work` on Linux and detach with Ctrl+B then D. Reattach with the same command. A foreground shell command can end on disconnect.
+On older images, use `miso-guest run -- go test ./...`. This spelling also works on new images. Keep the returned job ID and log path. Reconnect with `miso ssh` and inspect the log before restarting anything. For interactive work use `tmux new -As work` on Linux and detach with Ctrl+B then D. Reattach with the same command. A foreground shell command can end on disconnect.
 
 ### When will the VM sleep?
 

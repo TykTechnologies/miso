@@ -2,25 +2,48 @@
 
 [Organization setup](organization.md) → **AWS and image** → [Controller and worker](team-operations.md) → [First connection](organization.md#first-developer-session)
 
-Start in the [generated build](organization.md#prepare-the-operator-workspace) with the operator environment active. Use templates from `$BUILD/infra/aws` when creating CloudFormation change sets. Links here show the source templates for reference. Keep a private record of stack IDs, outputs, image IDs and digests.
+Start with an [operator workspace](organization.md#prepare-the-operator-workspace) created by `miso org init`. For manual change sets use templates from `$BUILD/infra/aws`. The CLI uses its embedded foundation template. Links here show the source templates for reference. Keep a private record of stack IDs, outputs, image IDs and digests.
 
-## Build locally
+## Package the Linux services
 
-Review [allowed egress destinations](../infra/aws/guard/services.txt) before packaging. For custom image tools, add a reviewed `image/site/install.sh` in the private build. It runs as root. Only include shell scripts. Install additional `NAME.sh` scripts as `/usr/local/bin/miso-NAME` for trial verification. Keep credentials out of the image.
+Review the staged source and [allowed egress destinations](../infra/aws/guard/services.txt) in your trusted workspace. For custom image tools, add a reviewed `build/image/site/install.sh` there. It runs as root. Only include shell scripts. Install additional `NAME.sh` scripts as `/usr/local/bin/miso-NAME` for trial verification. Keep credentials out of the image.
+
+Use Bash, Go 1.27.4+ and a C compiler for Go race tests. Use the same CLI release that prepared the workspace. Run this before signing in to AWS. The build runs tests from the workspace and may download Go dependencies.
 
 ```sh
-cd "$BUILD"
-mkdir -m 700 "$STATE"
-python3 image/pipeline.py --check
-python3 infra/aws/guard/package.py "$BUILD/guard.tar.gz"
-bash packaging/controller/build.sh "$STATE/controller.tgz"
+miso org build
 ```
 
-Expect the image payload digest, guard archive digest and controller archive digest. Record all three separately. The controller build runs the Go tests and compiles for Linux. These steps need no AWS credentials. Stop on a failed check or a pre-existing output. Preserve any existing operator state.
+If you used a custom directory, add `--dir PATH`. Record the three SHA-256 digests. Under `state/` you now have `miso` for the VM image, `controller.tgz` and `guard.tar.gz`. A second build refuses to overwrite existing state. Preserve the original workspace for recovery.
+
+## Start the deployment environment
+
+This part is for AWS operators. The image pipeline and stack launcher use Python 3.12+, Go 1.27.4+, Bash and AWS CLI v2. Use your reviewed dependency versions. Keep the shell active through [team deployment](team-operations.md). If you used `--dir`, set `ROOT` to that directory.
+
+```sh
+umask 077
+export ROOT="$HOME/miso-operator"
+export BUILD="$ROOT/build" STATE="$ROOT/state" PROFILE="$ROOT/profile.json"
+cd "$BUILD" &&
+  python3 -m venv "$ROOT/venv" &&
+  . "$ROOT/venv/bin/activate" &&
+  python3 -m pip install boto3 cryptography PyYAML &&
+  python3 tools/deploy_team.py --help
+```
+
+Verify you see the launcher help before proceeding. To resume later, restore these variables, return to `$BUILD` and activate `$ROOT/venv/bin/activate` again. Keep the original `$STATE`.
+
+## Check the image payload
+
+```sh
+python3 image/pipeline.py --check --binary "$STATE/miso"
+```
+
+Save `payload_sha256`. The image uses the same Linux executable as the controller and guard. Keep all deployment files private.
 
 ## Create the network and image
 
-**Billable resources start here.** Use a short-lived operator session. Check the account against `$PROFILE` and review each change set before executing it. Use the exact stack names below.
+**Billable resources start here.** Use a short-lived operator session. Check the account against `$PROFILE` and review each plan or change set before executing it. Use the exact stack names below.
 
 ```sh
 export AWS_REGION=us-east-2 AWS_DEFAULT_REGION=us-east-2
@@ -29,7 +52,14 @@ aws sts get-caller-identity
 
 ### 1. Create the foundation
 
-Create `miso-workstations-foundation-miso` from [foundation.yaml](../infra/aws/foundation.yaml). Set `Zone` to your selected zone, for example `us-east-2a`. **Override `NetworkPrefix`** with the first three octets of `team`. For `10.90.41.0/24` enter `10.90.41`. The default selects `primary`.
+Review `miso org plan` and [foundation.yaml](../infra/aws/foundation.yaml). The CLI supplies the shared team network and defaults to `us-east-2a`. It checks the signed-in account and requires a matching plan digest. Replace `REVIEWED_SHA256` below with the value you reviewed. Pass `--dir "$ROOT"` on each command for a custom workspace.
+
+```sh
+miso org deploy --approve REVIEWED_SHA256
+miso org status
+```
+
+This requests creation of `miso-workstations-foundation-miso` with termination protection. NAT and public IPv4 charges begin here. The command cannot update or replace an existing stack. On interruption check status before retrying. Wait for `CREATE_COMPLETE`. Status reads eight named stacks, so expect `ABSENT` for later stages. Check application health separately.
 
 Verify the VPC CIDR, NAT gateway, private build subnet and artifact bucket. You will pass foundation outputs directly to the next stacks.
 
@@ -45,7 +75,7 @@ Use [synthetic.yaml](../infra/aws/synthetic.yaml) twice, once for each disposabl
 Create only the builder first. Verify the instance is private and online in SSM. Set `BUILDER` to its `InstanceId` output, `BUCKET` to the foundation `BucketName` and `VERSION` to a new image version of 1–40 letters, digits, dots or hyphens.
 
 ```sh
-python3 image/pipeline.py --instance "$BUILDER" --bucket "$BUCKET" --version "$VERSION"
+python3 image/pipeline.py --binary "$STATE/miso" --instance "$BUILDER" --bucket "$BUCKET" --version "$VERSION"
 ```
 
 The pipeline checks the builder, installs the payload, seals the disk and stops the builder. Compare `payload_sha256` with the local result. Record `candidate` as `GUEST_AMI` and wait for the pipeline to confirm it is private and available.
@@ -63,7 +93,7 @@ Check for `MISO_TRIAL_VERIFIED` and a successful cold boot (`restored=false`) fo
 
 ### 4. Isolate workstation traffic
 
-Upload the verified `guard.tar.gz` to the foundation bucket at `guard/<sha256>.tar.gz`. Check the uploaded bytes against the guard digest. Create `miso-workstations-perimeter-miso` from [perimeter.yaml](../infra/aws/perimeter.yaml).
+Upload the verified `$STATE/guard.tar.gz` to the foundation bucket at `guard/<sha256>.tar.gz`. Check the uploaded bytes against the guard digest. Create `miso-workstations-perimeter-miso` from [perimeter.yaml](../infra/aws/perimeter.yaml).
 
 | Input | Value |
 | --- | --- |

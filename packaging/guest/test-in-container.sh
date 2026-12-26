@@ -13,7 +13,7 @@ base='public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:9e9af0f7601231ecd771b27
 arch="$(docker version --format '{{.Server.Arch}}')"
 [[ "$arch" = arm64 || "$arch" = amd64 ]]
 export GOOS=linux GOARCH="$arch" CGO_ENABLED=0
-go build -trimpath -o "$tmp/miso-guest" ./cmd/miso-guest
+go build -trimpath -o "$tmp/miso-guest" ./cmd/miso
 go test -c -o "$tmp/check" ./internal/guest
 cid=$(docker run -d "$base" sleep 900)
 docker exec "$cid" /bin/bash -ec 'dnf -q install -y openssh-server openssh-clients systemd shadow-utils procps-ng iproute'
@@ -31,6 +31,13 @@ chown root:dev /run/miso-guest
 chmod 0750 /run/miso-guest
 /tmp/guest/install.sh
 /tmp/guest/install.sh
+test /usr/local/bin/miso -ef /usr/local/bin/miso-guest
+miso help --json | grep -qF 'controller serve'
+miso controller serve --help
+miso guest run --help
+miso guard serve --help
+if miso controller serve 2>/tmp/first-start; then exit 1; fi
+grep -Fx configuration /tmp/first-start
 test "$(grep -Fc '/usr/local/bin/miso-guest pam' /etc/pam.d/sshd)" = 1
 echo 'ListenAddress 127.0.0.1' >/etc/ssh/sshd_config.d/01-miso-listen.conf
 ssh-keygen -A >/dev/null

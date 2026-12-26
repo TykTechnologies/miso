@@ -1,7 +1,6 @@
 package guest
 
 import (
-	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -11,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/user"
 	"strconv"
 	"strings"
@@ -58,44 +56,6 @@ func checkIMDS(c Config) error {
 		return errors.New("IMDSv2 instance identity mismatch")
 	}
 	return nil
-}
-
-func awsEnv(c Config, proxy string) ([]string, error) {
-	env := []string{"PATH=/usr/bin:/bin", "HOME=/var/lib/" + deployment.GuestName, "AWS_MAX_ATTEMPTS=1", "AWS_RETRY_MODE=standard",
-		"AWS_CONFIG_FILE=/dev/null", "AWS_SHARED_CREDENTIALS_FILE=/dev/null", "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true"}
-	if proxy != "" {
-		n := strings.LastIndexByte(c.ListenIP, '.')
-		if n <= 0 || proxy != "http://"+c.ListenIP[:n]+".52:3128" {
-			return nil, errors.New("unrecognized egress proxy")
-		}
-		env = append(env, "HTTPS_PROXY="+proxy, "NO_PROXY=169.254.169.254,127.0.0.1,localhost,::1")
-	}
-	return env, nil
-}
-
-func stopAWS(c Config) outcome {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/aws", "ec2", "stop-instances", "--instance-ids", c.InstanceID,
-		"--region", c.Region, "--hibernate", "--no-cli-pager", "--cli-connect-timeout", "5", "--cli-read-timeout", "15", "--output", "json")
-	env, err := awsEnv(c, os.Getenv("HTTPS_PROXY"))
-	if err != nil {
-		return rejected
-	}
-	cmd.Env = env
-	out, err := cmd.CombinedOutput()
-	return classifyStop(out, err)
-}
-func classifyStop(out []byte, err error) outcome {
-	if err == nil {
-		return accepted
-	}
-	for _, code := range []string{"UnauthorizedOperation", "InvalidParameterValue", "InvalidParameterCombination", "OperationNotPermitted", "AccessDenied"} {
-		if strings.Contains(string(out), "An error occurred ("+code+") when calling the StopInstances operation:") {
-			return rejected
-		}
-	}
-	return ambiguous
 }
 
 func bootID() (string, error) {

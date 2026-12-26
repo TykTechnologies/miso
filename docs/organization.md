@@ -2,7 +2,9 @@
 
 **Already have a controller?** Send developers straight to [install and connect](../README.md#install-on-macos). They need company Tailscale access and a controller fingerprint. You handle AWS, the Linux image and the controller once.
 
-This walkthrough is for an operator creating a **new shared deployment**. You will finish with one developer connecting from a Mac, hibernating their workstation and reconnecting to the same machine. Start with a single eligible user.
+As the operator, install the same Go CLI as your developers. Run `miso org init` to prepare a private workspace, `miso org plan` to preview the AWS network and `miso org build` to package the services. These steps work without a Git checkout, a Python environment or AWS credentials.
+
+**What else will I need?** The [AWS deployment](aws-setup.md) uses the Go SDK for network creation and stack status. The image pipeline, controller bootstrap, exchange and provisioning worker still use Python. Developers only need the CLI and Tailscale to connect.
 
 | Stage | Where you work | Done when |
 | --- | --- | --- |
@@ -24,34 +26,69 @@ The [reference architecture](../README.md#how-it-works) uses one AWS account and
 
 ## Prepare the operator workspace
 
-Install Git, Go 1.27.4+, Python 3.12+ and AWS CLI v2. Use a new directory on private encrypted storage. Keep this shell open through deployment. The commands below only download source and dependencies and create local files.
+Use Go 1.27.4+ with the Go binary directory on your `PATH`. Install the public CLI and check that it lists `org init`.
 
 ```sh
-umask 077
-export ROOT="$HOME/miso-operator"
-export PROFILE="$ROOT/profile.json" BUILD="$ROOT/build"
-export STATE="$ROOT/state" STAGING="$ROOT/staging"
-mkdir "$ROOT" &&
-  git clone https://github.com/probelabs/miso.git "$ROOT/miso" &&
-  cd "$ROOT/miso" &&
-  git rev-parse HEAD &&
-  python3 -m venv "$ROOT/venv" &&
-  . "$ROOT/venv/bin/activate" &&
-  python3 -m pip install boto3 cryptography PyYAML &&
-  cp profile.example.json "$PROFILE"
+go install github.com/probelabs/miso/cmd/miso@latest
+miso org --help
 ```
 
-Review and record the commit. Edit `$PROFILE` outside the checkout. Replace the example values in [profile.example.json](../profile.example.json). Keep `account` as a 12-digit string. Use a lowercase `domain` and an address in that domain for `pilot_login`. The profile requires this address even when you only deploy the shared service. Keep credentials out of this file.
+Run this on the operator machine after replacing the example values. Use the 12-digit AWS account ID and a lowercase work email. The email domain defines the organization. The operator address fills the single-seat configuration. It does not grant anyone access.
 
 ```sh
-python3 tools/configure.py "$PROFILE" "$BUILD" &&
-  cd "$BUILD" &&
-  python3 tools/deploy_team.py --help
+miso org init \
+  --account 123456789012 \
+  --operator ops@example.org \
+  --primary 10.90.40.0/24 \
+  --team 10.90.41.0/24
 ```
 
-The configuration tool exports the committed Git tree and substitutes your profile. It rejects an existing build directory. Keep the original checkout, profile and generated files private. Run all remaining operator commands from **`$BUILD`**. In a new shell restore the variables, activate the same virtual environment and return to that directory.
+Expect the workspace path and the team network prefix, `10.90.41` in this example. Miso uses Go’s module cache, fetching the exact installed version if necessary. It verifies the checksum before applying your settings. It never overwrites an existing workspace.
 
-**Next, [prepare AWS and qualify the image](aws-setup.md).** That guide leads into [controller and worker deployment](team-operations.md). Read the registration steps below before starting the controller’s timed registration window.
+| Inside `~/miso-operator` | What to review |
+| --- | --- |
+| `profile.json` | Your account, operator, domain and network choices |
+| `module.txt` | The exact version and checksum used to prepare this build |
+| `build/` | Configured deployment tools and templates, ready for the next step |
+
+Keep the workspace outside Git on encrypted storage. To use another path, add `--dir PATH` to each `miso org` command. For an existing [profile](../profile.example.json), use `miso org init --profile /path/to/profile.json` instead of the four flags. Keep the original workspace for recovery.
+
+### Existing fleets
+
+For a new installation, use the five fields in the example profile. Operators reproducing an existing deployment can supply additional fields with `--profile`.
+
+| Optional field | Purpose |
+| --- | --- |
+| `namespace` | Existing service and AWS resource prefix, 2–12 lowercase letters. Defaults to `miso`. Keeps team slot IDs, the shared hostname and the developer CLI unchanged. |
+| `account_label` | AWS account display name in the workstation template description. |
+| `primary_host`, `pilot_host` | DNS names for the two single-seat controllers. |
+| `original_instance`, `isolated_instance` | Retained EC2 instance IDs to include in the worker’s capacity and cost checks. |
+| `bronto_eu` | Set to `true` only for a reviewed Bronto EU deployment. The ingestion key stays in AWS. |
+
+Keep this profile private. Run `miso org build` to prepare packages and `miso org status` for read-only CloudFormation checks. Profiles with a non-default namespace or retained machines cannot run the new-foundation plan or deploy commands. These settings do not migrate a fleet, change an assignment or grant access.
+
+For upgrades, compare the rendered guest templates with the last approved build. From the configured `build/` directory, run `python3 tools/team_templates.py --check REVIEWED_SHA256`. This checks both enrollment states of every slot offline. Investigate any difference before changing the expected digest.
+
+### Preview the network
+
+```sh
+miso org plan
+```
+
+Check `account`, `zone` and `team_cidr`. This is an offline preview of the shared network only. Save `approval_sha256` for the [foundation step](aws-setup.md#1-create-the-foundation). To change accounts or networks, prepare another workspace. For a different zone, specify the same `--zone` on plan and deploy.
+
+### What runs where?
+
+| Host | Started by systemd | Responsibility |
+| --- | --- | --- |
+| Controller | `miso controller serve` | Tailscale identity, enrollment, SSH relay, wake and monitoring |
+| Workstation | `miso guest serve` | Activity checks and hibernation of this VM |
+| Egress guard | `miso guard serve --listen IP:3128 --allow FILE` | Apply the reviewed outbound policy |
+| Provisioning worker | [Python worker](../tools/team_worker.py) | Check capacity and cost before creating an assignment |
+
+The first three hosts use the same Linux executable. Installers supply different configuration and AWS roles. Running the controller command on a laptop cannot register a host or create infrastructure. To inspect the entry point from any platform, use `miso controller serve --help`.
+
+**Next, [package the services and build the AWS image](aws-setup.md).** Then [deploy the controller and worker](team-operations.md). Read the registration steps below before starting the controller’s timed registration window.
 
 <a name="prepare-the-public-enrollment-file"></a>
 <a name="option-a--public-cli-with-device-management"></a>
@@ -59,7 +96,7 @@ The configuration tool exports the committed Git tree and substitutes your profi
 
 ## Choose how developers install Miso
 
-Use the [public CLI](../README.md#install-on-macos) with interactive discovery for most teams. The pinned client supports automatic discovery and SSH wake. A private installer is optional. For preconfigured fleets, [distribute a managed pin](managed-install.md). For automation, see [unattended enrollment](#automatic-approval-for-agents).
+Use the [public CLI](../README.md#install-on-macos) with interactive discovery for most teams. A private installer is optional. For preconfigured fleets, [distribute a managed pin](managed-install.md). For automation, see [unattended enrollment](#automatic-approval-for-agents).
 
 ### Configure Tailscale discovery
 
@@ -68,12 +105,7 @@ Use the [public CLI](../README.md#install-on-macos) with interactive discovery f
 3. On the operator machine, print the fingerprint of the controller’s public **front certificate**. The `PINS` value used to review the deployment hashes a whole file and will be different.
 
 ```sh
-python3 - <<'PY'
-import hashlib, json, os, pathlib, ssl
-pins = pathlib.Path(os.environ["STATE"]) / "config" / "controller-pins.json"
-cert = json.loads(pins.read_text())["front"]
-print(hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest())
-PY
+miso org fingerprint
 ```
 
 On a test Mac connected to your tailnet, install the CLI and run `miso machine discover`. This prints JSON without saving trust or requesting a VM. Verify `tailnet_id`, `node_id` and `address` against your inventory and `sha256` against the 64-character digest above. There should be exactly one visible tagged controller. With no tagged candidate, interactive discovery can also use an untagged node named exactly `miso-team` and requires the full operator fingerprint.

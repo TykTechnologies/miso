@@ -2,7 +2,6 @@ package guest
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net"
 	"os"
@@ -16,23 +15,6 @@ import (
 
 	"github.com/probelabs/miso/internal/deployment"
 )
-
-func TestCloudErrorClassification(t *testing.T) {
-	for _, tc := range []struct {
-		text string
-		err  error
-		want outcome
-	}{
-		{"", nil, accepted},
-		{"An error occurred (UnauthorizedOperation) when calling the StopInstances operation: denied", errors.New("AWS"), rejected},
-		{"An error occurred (RequestTimeout) when calling the StopInstances operation: timeout", context.DeadlineExceeded, ambiguous},
-		{"An error occurred (InternalError) when calling the StopInstances operation: server", errors.New("AWS"), ambiguous},
-	} {
-		if got := classifyStop([]byte(tc.text), tc.err); got != tc.want {
-			t.Fatal(got)
-		}
-	}
-}
 
 func TestLinuxObservers(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "tcp")
@@ -291,27 +273,6 @@ func TestLinger(t *testing.T) {
 		t.Fatal("unsafe process exemption")
 	}
 }
-func TestAWSProxy(t *testing.T) {
-	c := Config{ListenIP: deployment.PrimaryNetwork + ".138"}
-	const valid = "http://" + deployment.PrimaryNetwork + ".52:3128"
-	t.Setenv("AWS_PROFILE", "untrusted")
-	for _, p := range []string{"", valid} {
-		env, err := awsEnv(c, p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		all := strings.Join(env, "\n")
-		if !strings.Contains(all, "AWS_MAX_ATTEMPTS=1") || strings.Contains(all, "untrusted") || strings.Contains(all, "HTTPS_PROXY="+valid) != (p != "") || strings.Contains(all, "NO_PROXY=169.254.169.254,") != (p != "") {
-			t.Fatal(all)
-		}
-	}
-	for _, p := range []string{"http://localhost:3128", "http://" + deployment.PrimaryNetwork + ".51:3128", valid + "@example.invalid"} {
-		if _, err := awsEnv(c, p); err == nil {
-			t.Fatal(p)
-		}
-	}
-}
-
 func TestSleepHooks(t *testing.T) {
 	x := simulated(t)
 	boot, err := bootID()

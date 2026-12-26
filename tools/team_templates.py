@@ -5,6 +5,8 @@ rendered JSON immutably and keep the workstation stack policy from immutable.jso
 The deployment role must enforce the template, boundary and approved sealed AMI.
 """
 
+import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -432,3 +434,26 @@ def worker_guest_policy(slot, template_url, exec_role_arn, *, close_url=None):
             },
         ),
     )
+
+
+def fleet_digest():
+    """Hash open and closed guest templates using a stable, synthetic image."""
+    hashes = {}
+    for slot in SLOTS:
+        for closed in (False, True):
+            body = render(slot, "ami-0123456789abcdef0", guest_boundary_arn(slot), closed=closed)
+            encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+            hashes[slot + str(closed)] = hashlib.sha256(encoded).hexdigest()
+    return hashlib.sha256((json.dumps(hashes, sort_keys=True) + "\n").encode()).hexdigest()
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Compare all team guest templates offline.")
+    parser.add_argument("--check", required=True, help="Reviewed SHA-256 for all open and closed templates")
+    expected = parser.parse_args().check
+    actual = fleet_digest()
+    if actual != expected:
+        raise SystemExit(f"Guest templates differ from the reviewed fleet. Computed SHA-256 {actual}")
+    print(f"Verified {2 * len(SLOTS)} guest templates.")
